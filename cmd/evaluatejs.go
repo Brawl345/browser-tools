@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	flag "github.com/spf13/pflag"
@@ -59,12 +60,12 @@ func EvaluateJS(ctx context.Context, variant string, port int, args []string) {
 
 	var out string
 	var exc *runtime.ExceptionDetails
-	err = chromedp.Run(tabCtx, chromedp.ActionFunc(func(ctx context.Context) error {
+	err = chromedp.Do(tabCtx, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
 		var err error
-		out, exc, err = evaluate(ctx, jsCode, true)
+		out, exc, err = evaluate(ctx, t, jsCode, true)
 		if err == nil && exc != nil && isIllegalReturn(exc) {
 			// REPL mode does not await the promise an async wrapper returns.
-			out, exc, err = evaluate(ctx, "(async () => {\n"+jsCode+"\n})()", false)
+			out, exc, err = evaluate(ctx, t, "(async () => {\n"+jsCode+"\n})()", false)
 		}
 		return err
 	}))
@@ -83,31 +84,31 @@ func EvaluateJS(ctx context.Context, variant string, port int, args []string) {
 	printHints(jsCode)
 }
 
-func evaluate(ctx context.Context, js string, repl bool) (string, *runtime.ExceptionDetails, error) {
-	res, exc, err := runtime.Evaluate(js).
-		WithReplMode(repl).
-		WithAwaitPromise(true).
-		Do(ctx)
-	if err != nil || exc != nil {
-		return "", exc, err
+func evaluate(ctx context.Context, t cdp.Session, js string, repl bool) (string, *runtime.ExceptionDetails, error) {
+	ev, err := cdp.Call(ctx, t, runtime.Evaluate, runtime.EvaluateParams{Expression: js, ReplMode: new(repl), AwaitPromise: new(true)})
+	if err != nil || ev.ExceptionDetails != nil {
+		return "", ev.ExceptionDetails, err
 	}
-	if res.Subtype == runtime.SubtypePromise {
-		res, exc, err = runtime.AwaitPromise(res.ObjectID).Do(ctx)
-		if err != nil || exc != nil {
-			return "", exc, err
+	res := ev.Result
+	if res.Subtype == runtime.RemoteObjectSubtypePromise {
+		aw, err := cdp.Call(ctx, t, runtime.AwaitPromise, runtime.AwaitPromiseParams{PromiseObjectID: res.ObjectID})
+		if err != nil || aw.ExceptionDetails != nil {
+			return "", aw.ExceptionDetails, err
 		}
+		res = aw.Result
 	}
-	if res.Type != runtime.TypeObject || res.ObjectID == "" || res.Subtype == runtime.SubtypeNode {
+	if res.Type != runtime.RemoteObjectTypeObject || res.ObjectID == "" || res.Subtype == runtime.RemoteObjectSubtypeNode {
 		return formatResult(res), nil, nil
 	}
-	val, vexc, verr := runtime.CallFunctionOn(`function() { return this; }`).
-		WithObjectID(res.ObjectID).
-		WithReturnByValue(true).
-		Do(ctx)
-	if verr != nil || vexc != nil || (string(val.Value) == "{}" && res.ClassName != "Object") {
+	val, verr := cdp.Call(ctx, t, runtime.CallFunctionOn, runtime.CallFunctionOnParams{
+		FunctionDeclaration: `function() { return this; }`,
+		ObjectID:            res.ObjectID,
+		ReturnByValue:       new(true),
+	})
+	if verr != nil || val.ExceptionDetails != nil || (string(val.Result.Value) == "{}" && res.ClassName != "Object") {
 		return res.Description, nil, nil
 	}
-	return formatResult(val), nil, nil
+	return formatResult(val.Result), nil, nil
 }
 
 func isIllegalReturn(exc *runtime.ExceptionDetails) bool {
@@ -129,9 +130,9 @@ func formatResult(res *runtime.RemoteObject) string {
 		return ""
 	}
 	switch res.Type {
-	case runtime.TypeUndefined:
+	case runtime.RemoteObjectTypeUndefined:
 		return ""
-	case runtime.TypeString:
+	case runtime.RemoteObjectTypeString:
 		var s string
 		if json.Unmarshal(res.Value, &s) == nil {
 			return s

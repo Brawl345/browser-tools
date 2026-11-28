@@ -8,8 +8,10 @@ import (
 
 	"browser-tools/browser"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/extensions"
 	"github.com/chromedp/cdproto/target"
+	"github.com/chromedp/chromedp"
 	flag "github.com/spf13/pflag"
 )
 
@@ -78,25 +80,25 @@ func extLoad(s *browser.Session, dir string) {
 		fail("no manifest.json in %s", abs)
 	}
 
-	var id string
+	var res extensions.LoadUnpackedResult
 	if err := s.Do(func(ex context.Context) error {
 		var e error
-		id, e = extensions.LoadUnpacked(abs).Do(ex)
+		res, e = chromedp.CallBrowser(ex, extensions.LoadUnpacked, extensions.LoadUnpackedParams{Path: abs})
 		return e
 	}); err != nil {
 		fail("cannot load the extension: %v", err)
 	}
-	fmt.Printf("%s✓%s loaded %s\n", ansiGreen, ansiReset, id)
+	fmt.Printf("%s✓%s loaded %s\n", ansiGreen, ansiReset, res.ID)
 }
 
 func extReload(s *browser.Session, id string) {
 	if err := s.Do(func(ex context.Context) error {
-		exts, err := extensions.GetExtensions().Do(ex)
+		exts, err := chromedp.CallBrowser(ex, extensions.GetExtensions, cdp.Empty{})
 		if err != nil {
 			return err
 		}
 		path := ""
-		for _, e := range exts {
+		for _, e := range exts.Extensions {
 			if e.ID == id {
 				path = e.Path
 			}
@@ -104,7 +106,7 @@ func extReload(s *browser.Session, id string) {
 		if path == "" {
 			return fmt.Errorf("no loaded extension has the id %s", id)
 		}
-		_, err = extensions.LoadUnpacked(path).Do(ex)
+		_, err = chromedp.CallBrowser(ex, extensions.LoadUnpacked, extensions.LoadUnpackedParams{Path: path})
 		return err
 	}); err != nil {
 		fail("cannot reload the extension: %v", err)
@@ -115,8 +117,8 @@ func extReload(s *browser.Session, id string) {
 func extList(s *browser.Session) {
 	var exts []*extensions.ExtensionInfo
 	if err := s.Do(func(ex context.Context) error {
-		var e error
-		exts, e = extensions.GetExtensions().Do(ex)
+		res, e := chromedp.CallBrowser(ex, extensions.GetExtensions, cdp.Empty{})
+		exts = res.Extensions
 		return e
 	}); err != nil {
 		fail("cannot list extensions: %v", err)
@@ -137,7 +139,8 @@ func extList(s *browser.Session) {
 
 func extUninstall(s *browser.Session, id string) {
 	if err := s.Do(func(ex context.Context) error {
-		return extensions.Uninstall(id).Do(ex)
+		_, err := chromedp.CallBrowser(ex, extensions.Uninstall, extensions.UninstallParams{ID: id})
+		return err
 	}); err != nil {
 		fail("cannot uninstall the extension: %v", err)
 	}
@@ -153,10 +156,11 @@ func extAction(s *browser.Session, id string) {
 	}
 
 	if err := s.Do(func(ex context.Context) error {
-		tabs, err := target.GetTargets().WithFilter(target.Filter{{Type: "tab"}}).Do(ex)
+		res, err := chromedp.CallBrowser(ex, target.GetTargets, target.GetTargetsParams{Filter: target.Filter{{Type: "tab"}}})
 		if err != nil {
 			return err
 		}
+		tabs := res.TargetInfos
 		if len(tabs) == 0 {
 			return fmt.Errorf("no tab to trigger the action on")
 		}
@@ -167,7 +171,8 @@ func extAction(s *browser.Session, id string) {
 				break
 			}
 		}
-		return extensions.TriggerAction(id, string(chosen)).Do(ex)
+		_, err = chromedp.CallBrowser(ex, extensions.TriggerAction, extensions.TriggerActionParams{ID: id, TargetID: string(chosen)})
+		return err
 	}); err != nil {
 		fail("cannot trigger the action: %v", err)
 	}

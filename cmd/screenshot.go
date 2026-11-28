@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	flag "github.com/spf13/pflag"
@@ -31,9 +32,8 @@ func Screenshot(ctx context.Context, variant string, port int, args []string) {
 
 	s := MustSession(ctx, variant, port)
 
-	var buf []byte
 	var tabCtx context.Context
-	var action chromedp.Action
+	var action chromedp.Action[[]byte]
 
 	switch {
 	case *selector != "":
@@ -48,22 +48,24 @@ func Screenshot(ctx context.Context, variant string, port int, args []string) {
 		if clip.Width < 1 || clip.Height < 1 {
 			fail("%s has a %gx%g box — nothing to capture", *selector, clip.Width, clip.Height)
 		}
-		action = chromedp.ActionFunc(func(c context.Context) error {
-			var err error
-			buf, err = page.CaptureScreenshot().WithClip(&clip).WithCaptureBeyondViewport(true).Do(c)
-			return err
-		})
+		action = func(c context.Context, t *chromedp.Target) ([]byte, error) {
+			res, err := cdp.Call(c, t, page.CaptureScreenshot, page.CaptureScreenshotParams{
+				Clip: &clip, FromSurface: new(true), CaptureBeyondViewport: new(true),
+			})
+			return res.Data, err
+		}
 	case *fullPage:
 		tabCtx = MustTab(s)
 		WaitStill(tabCtx)
-		action = chromedp.FullScreenshot(&buf, 100)
+		action = chromedp.FullScreenshot(100)
 	default:
 		tabCtx = MustTab(s)
 		WaitStill(tabCtx)
-		action = chromedp.CaptureScreenshot(&buf)
+		action = chromedp.CaptureScreenshot()
 	}
 
-	if err := chromedp.Run(tabCtx, action); err != nil {
+	buf, err := chromedp.Run(tabCtx, action)
+	if err != nil {
 		fail("%v", err)
 	}
 

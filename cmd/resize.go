@@ -12,6 +12,7 @@ import (
 
 	"browser-tools/browser"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
@@ -27,47 +28,48 @@ type emulationSpec struct {
 	ColorScheme string  `json:"scheme,omitempty"`
 }
 
-func (e emulationSpec) apply() chromedp.Action {
-	var tasks chromedp.Tasks
+func (e emulationSpec) apply() []chromedp.Action[chromedp.Void] {
+	var tasks []chromedp.Action[chromedp.Void]
 	if e.Width > 0 {
-		metrics := emulation.SetDeviceMetricsOverride(e.Width, e.Height, e.Scale, e.Mobile).
-			WithScreenWidth(e.Width).WithScreenHeight(e.Height)
-		if e.Mobile {
-			orientation := &emulation.ScreenOrientation{Type: emulation.OrientationTypePortraitPrimary}
-			if e.Width > e.Height {
-				orientation = &emulation.ScreenOrientation{Type: emulation.OrientationTypeLandscapePrimary, Angle: 90}
-			}
-			metrics = metrics.WithScreenOrientation(orientation)
+		metrics := emulation.SetDeviceMetricsOverrideParams{
+			Width: e.Width, Height: e.Height, DeviceScaleFactor: e.Scale, Mobile: e.Mobile,
+			ScreenWidth: e.Width, ScreenHeight: e.Height,
 		}
-		tasks = append(tasks, metrics)
+		if e.Mobile {
+			metrics.ScreenOrientation = &emulation.ScreenOrientation{Type: emulation.ScreenOrientationTypePortraitPrimary}
+			if e.Width > e.Height {
+				metrics.ScreenOrientation = &emulation.ScreenOrientation{Type: emulation.ScreenOrientationTypeLandscapePrimary, Angle: 90}
+			}
+		}
+		tasks = append(tasks, call(emulation.SetDeviceMetricsOverride, metrics))
 	}
 	if e.Mobile {
-		tasks = append(tasks, emulation.SetTouchEmulationEnabled(true).WithMaxTouchPoints(5))
+		tasks = append(tasks, call(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: true, MaxTouchPoints: 5}))
 	}
 	if e.UserAgent != "" {
-		tasks = append(tasks, emulation.SetUserAgentOverride(e.UserAgent))
+		tasks = append(tasks, call(emulation.SetUserAgentOverride, emulation.SetUserAgentOverrideParams{UserAgent: e.UserAgent}))
 	}
 	if e.ColorScheme != "" {
-		tasks = append(tasks, emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{
+		tasks = append(tasks, call(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{
 			{Name: "prefers-color-scheme", Value: e.ColorScheme},
-		}))
+		}}))
 	}
 	return tasks
 }
 
-func (e emulationSpec) clear() chromedp.Action {
-	var tasks chromedp.Tasks
+func (e emulationSpec) clear() []chromedp.Action[chromedp.Void] {
+	var tasks []chromedp.Action[chromedp.Void]
 	if e.Width > 0 {
-		tasks = append(tasks, emulation.ClearDeviceMetricsOverride())
+		tasks = append(tasks, call(emulation.ClearDeviceMetricsOverride, cdp.Empty{}))
 	}
 	if e.Mobile {
-		tasks = append(tasks, emulation.SetTouchEmulationEnabled(false))
+		tasks = append(tasks, call(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: false}))
 	}
 	if e.UserAgent != "" {
-		tasks = append(tasks, emulation.SetUserAgentOverride(""))
+		tasks = append(tasks, call(emulation.SetUserAgentOverride, emulation.SetUserAgentOverrideParams{}))
 	}
 	if e.ColorScheme != "" {
-		tasks = append(tasks, emulation.SetEmulatedMedia())
+		tasks = append(tasks, call(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{}))
 	}
 	return tasks
 }
@@ -199,7 +201,7 @@ func HoldEmulation(ctx context.Context, variant string, port int, args []string)
 		os.Exit(1)
 	}
 	tabCtx := s.Tab(id)
-	if err := RunBounded(tabCtx, spec.apply()); err != nil {
+	if err := RunBounded(tabCtx, spec.apply()...); err != nil {
 		fmt.Printf("error: %v\n", strings.TrimSpace(err.Error()))
 		os.Exit(1)
 	}
@@ -215,7 +217,7 @@ func HoldEmulation(ctx context.Context, variant string, port int, args []string)
 	lastCheck := time.Now()
 	for range tick.C {
 		if browser.ReadPID(pidFile) != os.Getpid() {
-			_ = RunBounded(tabCtx, spec.clear())
+			_ = RunBounded(tabCtx, spec.clear()...)
 			os.Exit(0)
 		}
 		if time.Since(lastCheck) < 2*time.Second {

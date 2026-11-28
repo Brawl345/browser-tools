@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/domstorage"
 	"github.com/chromedp/chromedp"
 	flag "github.com/spf13/pflag"
@@ -33,8 +34,8 @@ func DOMStorage(ctx context.Context, variant string, port int, args []string) {
 
 	tabCtx := MustTab(MustSession(ctx, variant, port))
 
-	var currentURL string
-	if err := chromedp.Run(tabCtx, chromedp.Location(&currentURL)); err != nil {
+	currentURL, err := chromedp.Run(tabCtx, chromedp.Location())
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "error getting current URL: %v\n", err)
 		os.Exit(1)
 	}
@@ -46,7 +47,7 @@ func DOMStorage(ctx context.Context, variant string, port int, args []string) {
 	}
 	origin := u.Scheme + "://" + u.Host
 
-	if err := chromedp.Run(tabCtx, domstorage.Enable()); err != nil {
+	if _, err := chromedp.Call(tabCtx, domstorage.Enable, cdp.Empty{}); err != nil {
 		fmt.Fprintf(os.Stderr, "error enabling DOMStorage: %v\n", err)
 		os.Exit(1)
 	}
@@ -64,15 +65,12 @@ func DOMStorage(ctx context.Context, variant string, port int, args []string) {
 			IsLocalStorage: isLocal,
 		}
 
-		var items []domstorage.Item
-		if err := chromedp.Run(tabCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-			var err error
-			items, err = domstorage.GetDOMStorageItems(storageID).Do(ctx)
-			return err
-		})); err != nil {
+		res, err := chromedp.Call(tabCtx, domstorage.GetDOMStorageItems, domstorage.GetDOMStorageItemsParams{StorageID: storageID})
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "error reading %s: %v\n", label, err)
 			return
 		}
+		items := res.Entries
 
 		if printed {
 			fmt.Println()

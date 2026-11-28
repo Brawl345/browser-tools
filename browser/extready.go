@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	cdp "github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 )
@@ -34,15 +33,14 @@ func waitForExtensions(variant string, port int) {
 	if err != nil {
 		return
 	}
-	c := chromedp.FromContext(brCtx)
 	deadline := time.Now().Add(extensionWait)
 	attached := map[string]context.Context{}
 	for len(pending) > 0 && time.Now().Before(deadline) {
-		all, err := target.GetTargets().Do(cdp.WithExecutor(brCtx, c.Browser))
+		all, err := chromedp.CallBrowser(brCtx, target.GetTargets, target.GetTargetsParams{})
 		if err != nil {
 			return
 		}
-		for _, t := range all {
+		for _, t := range all.TargetInfos {
 			if t.Type != "service_worker" && t.Type != "background_page" {
 				continue
 			}
@@ -66,8 +64,8 @@ func waitForExtensions(variant string, port int) {
 func evalWithin(ctx context.Context, d time.Duration) bool {
 	done := make(chan error, 1)
 	go func() {
-		var v int
-		done <- chromedp.Run(ctx, chromedp.Evaluate(`1`, &v))
+		_, err := chromedp.Run(ctx, chromedp.Evaluate[int](`1`))
+		done <- err
 	}()
 	select {
 	case err := <-done:

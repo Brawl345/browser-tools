@@ -32,7 +32,7 @@ func Fill(ctx context.Context, variant string, port int, args []string) {
 	m := Locate(ctx, s, selector, StateVisible)
 
 	settle := SettleAfter(m.Tab)
-	if err := PointerAt(m.Tab, m.X, m.Y, input.Left, 1); err != nil {
+	if err := PointerAt(m.Tab, m.X, m.Y, input.MouseButtonLeft, 1); err != nil {
 		fail("%v", err)
 	}
 	if err := Focus(m.Tab); err != nil {

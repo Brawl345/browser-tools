@@ -33,7 +33,7 @@ type watcher struct {
 
 func watch(tabCtx context.Context) *watcher {
 	w := &watcher{last: time.Now(), start: time.Now()}
-	chromedp.ListenTarget(tabCtx, func(ev any) {
+	_ = chromedp.Listen(tabCtx, func(ev any) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		switch ev.(type) {
@@ -54,7 +54,7 @@ func watch(tabCtx context.Context) *watcher {
 			w.last = time.Now()
 		}
 	})
-	_ = RunBounded(tabCtx, network.Enable(), page.Enable())
+	_ = RunBounded(tabCtx, call(network.Enable, network.EnableParams{}), call(page.Enable, page.EnableParams{}))
 	return w
 }
 
@@ -116,7 +116,7 @@ func WaitStill(tabCtx context.Context) {
 			N int     `json:"n"`
 			T float64 `json:"t"`
 		}
-		if runWithin(tabCtx, time.Until(deadline), chromedp.Evaluate(motionScript, &m)) != nil || m.N == 0 || m.T == lastT {
+		if runWithin(tabCtx, time.Until(deadline), evalInto(motionScript, &m)) != nil || m.N == 0 || m.T == lastT {
 			return
 		}
 		lastT = m.T

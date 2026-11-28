@@ -13,13 +13,13 @@ func TestFormatResult(t *testing.T) {
 		want string
 	}{
 		{"nil", nil, ""},
-		{"undefined", &runtime.RemoteObject{Type: runtime.TypeUndefined}, ""},
-		{"string unquoted", &runtime.RemoteObject{Type: runtime.TypeString, Value: []byte(`"a \"b\""`)}, `a "b"`},
-		{"number", &runtime.RemoteObject{Type: runtime.TypeNumber, Value: []byte(`2`)}, "2"},
-		{"object as JSON", &runtime.RemoteObject{Type: runtime.TypeObject, Value: []byte(`{"a":[1,2]}`)}, `{"a":[1,2]}`},
-		{"null", &runtime.RemoteObject{Type: runtime.TypeObject, Subtype: runtime.SubtypeNull, Value: []byte(`null`)}, "null"},
-		{"unserializable", &runtime.RemoteObject{Type: runtime.TypeNumber, UnserializableValue: "Infinity"}, "Infinity"},
-		{"node description", &runtime.RemoteObject{Type: runtime.TypeObject, Subtype: runtime.SubtypeNode, Description: "h1.title"}, "h1.title"},
+		{"undefined", &runtime.RemoteObject{Type: runtime.RemoteObjectTypeUndefined}, ""},
+		{"string unquoted", &runtime.RemoteObject{Type: runtime.RemoteObjectTypeString, Value: []byte(`"a \"b\""`)}, `a "b"`},
+		{"number", &runtime.RemoteObject{Type: runtime.RemoteObjectTypeNumber, Value: []byte(`2`)}, "2"},
+		{"object as JSON", &runtime.RemoteObject{Type: runtime.RemoteObjectTypeObject, Value: []byte(`{"a":[1,2]}`)}, `{"a":[1,2]}`},
+		{"null", &runtime.RemoteObject{Type: runtime.RemoteObjectTypeObject, Subtype: runtime.RemoteObjectSubtypeNull, Value: []byte(`null`)}, "null"},
+		{"unserializable", &runtime.RemoteObject{Type: runtime.RemoteObjectTypeNumber, UnserializableValue: "Infinity"}, "Infinity"},
+		{"node description", &runtime.RemoteObject{Type: runtime.RemoteObjectTypeObject, Subtype: runtime.RemoteObjectSubtypeNode, Description: "h1.title"}, "h1.title"},
 	}
 	for _, c := range cases {
 		if got := formatResult(c.obj); got != c.want {

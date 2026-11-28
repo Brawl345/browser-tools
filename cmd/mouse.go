@@ -94,13 +94,13 @@ func pointerNote(m *Match) string {
 func mouseNative(ctx context.Context, s *browser.Session, m *Match, action, to string) error {
 	switch action {
 	case "click":
-		return PointerAt(m.Tab, m.X, m.Y, input.Left, 1)
+		return PointerAt(m.Tab, m.X, m.Y, input.MouseButtonLeft, 1)
 	case "dblclick":
-		return PointerAt(m.Tab, m.X, m.Y, input.Left, 2)
+		return PointerAt(m.Tab, m.X, m.Y, input.MouseButtonLeft, 2)
 	case "right-click":
-		return PointerAt(m.Tab, m.X, m.Y, input.Right, 1)
+		return PointerAt(m.Tab, m.X, m.Y, input.MouseButtonRight, 1)
 	case "hover":
-		return PointerAt(m.Tab, m.X, m.Y, input.None, 0)
+		return PointerAt(m.Tab, m.X, m.Y, input.MouseButtonNone, 0)
 	case "drag":
 		dst := Locate(ctx, s, to, StateVisible)
 		return dragXY(m.Tab, m.X, m.Y, dst.X, dst.Y)
@@ -151,20 +151,18 @@ func mouseForce(tabCtx context.Context, action, to string) error {
 }
 
 func dragXY(tabCtx context.Context, srcX, srcY, dstX, dstY float64) error {
-	return RunBounded(tabCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-		if err := input.DispatchMouseEvent(input.MousePressed, srcX, srcY).
-			WithButton(input.Left).WithClickCount(1).Do(ctx); err != nil {
-			return err
-		}
-		const steps = 10
-		for i := 1; i <= steps; i++ {
-			t := float64(i) / steps
-			if err := input.DispatchMouseEvent(input.MouseMoved, srcX+(dstX-srcX)*t, srcY+(dstY-srcY)*t).
-				WithButton(input.Left).WithButtons(1).Do(ctx); err != nil {
-				return err
-			}
-		}
-		return input.DispatchMouseEvent(input.MouseReleased, dstX, dstY).
-			WithButton(input.Left).WithClickCount(1).Do(ctx)
+	const steps = 10
+	actions := []chromedp.Action[chromedp.Void]{call(input.DispatchMouseEvent, input.DispatchMouseEventParams{
+		Type: input.DispatchMouseEventTypeMousePressed, X: srcX, Y: srcY, Button: input.MouseButtonLeft, ClickCount: 1,
+	})}
+	for i := 1; i <= steps; i++ {
+		f := float64(i) / steps
+		actions = append(actions, call(input.DispatchMouseEvent, input.DispatchMouseEventParams{
+			Type: input.DispatchMouseEventTypeMouseMoved, X: srcX + (dstX-srcX)*f, Y: srcY + (dstY-srcY)*f, Button: input.MouseButtonLeft, Buttons: 1,
+		}))
+	}
+	actions = append(actions, call(input.DispatchMouseEvent, input.DispatchMouseEventParams{
+		Type: input.DispatchMouseEventTypeMouseReleased, X: dstX, Y: dstY, Button: input.MouseButtonLeft, ClickCount: 1,
 	}))
+	return RunBounded(tabCtx, actions...)
 }

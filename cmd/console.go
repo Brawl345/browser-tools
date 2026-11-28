@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	flag "github.com/spf13/pflag"
@@ -42,10 +43,10 @@ func Console(ctx context.Context, variant string, port int, args []string) {
 		entries []entry
 	)
 
-	chromedp.ListenTarget(tabCtx, func(ev any) {
+	_ = chromedp.Listen(tabCtx, func(ev any) {
 		switch e := ev.(type) {
 		case *cdpruntime.EventConsoleAPICalled:
-			if *errorsOnly && e.Type != cdpruntime.APITypeError {
+			if *errorsOnly && e.Type != cdpruntime.ConsoleAPICalledTypeError {
 				return
 			}
 			parts := make([]string, len(e.Args))
@@ -57,7 +58,7 @@ func Console(ctx context.Context, variant string, port int, args []string) {
 			mu.Unlock()
 		case *cdpruntime.EventExceptionThrown:
 			mu.Lock()
-			entries = append(entries, entry{"EXCEPTION", e.ExceptionDetails.Error()})
+			entries = append(entries, entry{"EXCEPTION", (&chromedp.ExceptionError{ExceptionDetails: e.ExceptionDetails}).Error()})
 			mu.Unlock()
 		}
 	})
@@ -65,7 +66,7 @@ func Console(ctx context.Context, variant string, port int, args []string) {
 	// Chrome replays its stored console messages on every Runtime.enable. The
 	// attach that picked this tab already enabled Runtime before the listener
 	// existed, so it is toggled off and on to get the replay here.
-	if err := RunBounded(tabCtx, cdpruntime.Disable(), cdpruntime.Enable()); err != nil {
+	if err := RunBounded(tabCtx, call(cdpruntime.Disable, cdp.Empty{}), call(cdpruntime.Enable, cdp.Empty{})); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}

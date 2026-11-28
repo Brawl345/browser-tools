@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/chromedp/chromedp"
 	flag "github.com/spf13/pflag"
 )
 
@@ -65,7 +64,7 @@ func Scroll(ctx context.Context, variant string, port int, args []string) {
 	}
 
 	settle := SettleAfter(tabCtx)
-	if err := RunBounded(tabCtx, chromedp.Evaluate(script, nil)); err != nil {
+	if err := RunBounded(tabCtx, evalInto(script, nil)); err != nil {
 		fail("%v", err)
 	}
 

@@ -69,7 +69,7 @@ func Check(ctx context.Context, variant string, port int, args []string) {
 		if err := OnHit(m.Tab, body, nil); err != nil {
 			fail("%v", err)
 		}
-	} else if err := PointerAt(m.Tab, m.X, m.Y, input.Left, 1); err != nil {
+	} else if err := PointerAt(m.Tab, m.X, m.Y, input.MouseButtonLeft, 1); err != nil {
 		fail("%v", err)
 	}
 

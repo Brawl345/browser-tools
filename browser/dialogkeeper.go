@@ -17,7 +17,7 @@ import (
 	"github.com/chromedp/cdproto"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/target"
-	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/remote"
 )
 
 // KeeperCommand is the hidden command that answers dialogs opening while no
@@ -102,7 +102,7 @@ func RunDialogKeeper(port int) error {
 		return err
 	}
 	ctx := context.Background()
-	conn, err := chromedp.DialContext(ctx, wsURL)
+	conn, err := remote.DialContext(ctx, wsURL)
 	if err != nil {
 		return err
 	}
@@ -120,7 +120,7 @@ func RunDialogKeeper(port int) error {
 }
 
 type keeper struct {
-	conn *chromedp.Conn
+	conn *remote.Conn
 	port int
 	next atomic.Int64
 
@@ -187,7 +187,7 @@ func (k *keeper) attach(t *target.Info) {
 	k.attached[t.TargetID] = true
 	k.mu.Unlock()
 	k.send("", "Target.attachToTarget", map[string]any{"targetId": t.TargetID, "flatten": true}, func(m *cdproto.Message) {
-		var res target.AttachToTargetReturns
+		var res target.AttachToTargetResult
 		if m.Error != nil || json.Unmarshal(m.Result, &res) != nil {
 			return
 		}

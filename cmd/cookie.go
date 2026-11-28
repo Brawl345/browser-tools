@@ -44,20 +44,14 @@ func Cookie(ctx context.Context, variant string, port int, args []string) {
 	tabCtx := MustTab(MustSession(ctx, variant, port))
 
 	var cookies []*network.Cookie
-	if err := RunBounded(tabCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-		var err error
-		if *all {
-			cookies, err = storage.GetCookies().Do(ctx)
-		} else {
-			var currentURL string
-			if err = chromedp.Location(&currentURL).Do(ctx); err != nil {
-				return err
-			}
-			cookies, err = network.GetCookies().WithURLs([]string{currentURL}).Do(ctx)
+	if *all {
+		cookies = allCookies(tabCtx)
+	} else {
+		var currentURL string
+		if err := RunBounded(tabCtx, into(chromedp.Location(), &currentURL)); err != nil {
+			fail("%v", err)
 		}
-		return err
-	})); err != nil {
-		fail("%v", err)
+		cookies = urlCookies(tabCtx, currentURL)
 	}
 
 	if len(cookies) == 0 {
@@ -99,7 +93,7 @@ func printCookie(c *network.Cookie) {
 // pageURL returns the current tab's URL when cookies can belong to it.
 func pageURL(tabCtx context.Context) string {
 	var u string
-	if err := RunBounded(tabCtx, chromedp.Location(&u)); err != nil {
+	if err := RunBounded(tabCtx, into(chromedp.Location(), &u)); err != nil {
 		fail("%v", err)
 	}
 	if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
@@ -109,27 +103,19 @@ func pageURL(tabCtx context.Context) string {
 }
 
 func allCookies(tabCtx context.Context) []*network.Cookie {
-	var cookies []*network.Cookie
-	if err := RunBounded(tabCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-		var err error
-		cookies, err = storage.GetCookies().Do(ctx)
-		return err
-	})); err != nil {
+	var res storage.GetCookiesResult
+	if err := RunBounded(tabCtx, into(command(storage.GetCookies, storage.GetCookiesParams{}), &res)); err != nil {
 		fail("%v", err)
 	}
-	return cookies
+	return res.Cookies
 }
 
 func urlCookies(tabCtx context.Context, u string) []*network.Cookie {
-	var cookies []*network.Cookie
-	if err := RunBounded(tabCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-		var err error
-		cookies, err = network.GetCookies().WithURLs([]string{u}).Do(ctx)
-		return err
-	})); err != nil {
+	var res network.GetCookiesResult
+	if err := RunBounded(tabCtx, into(command(network.GetCookies, network.GetCookiesParams{URLs: []string{u}}), &res)); err != nil {
 		fail("%v", err)
 	}
-	return cookies
+	return res.Cookies
 }
 
 func sameDomain(a, b string) bool {
@@ -180,7 +166,7 @@ func cookieSet(ctx context.Context, variant string, port int, args []string) {
 	}
 	name, value := fs.Arg(0), fs.Arg(1)
 
-	var exp *cdp.TimeSinceEpoch
+	var exp *time.Time
 	if fs.Changed("expires") {
 		t, err := parseExpires(*expires)
 		if err != nil {
@@ -208,7 +194,7 @@ func cookieSet(ctx context.Context, variant string, port int, args []string) {
 		fail("the current tab has no http(s) page; open one or pass --domain")
 	}
 
-	p := network.SetCookie(name, value)
+	p := network.SetCookieParams{Name: name, Value: value}
 	matches := findCookie(tabCtx, u, name, *domain, *path)
 	if len(matches) > 1 {
 		fail("%d cookies are named %s; pick one with --domain and --path (see `browser-tools cookie --all`)", len(matches), name)
@@ -221,20 +207,17 @@ func cookieSet(ctx context.Context, variant string, port int, args []string) {
 		cookieDomain = firstNonEmpty(cookieDomain, old.Domain)
 		cookiePath = firstNonEmpty(cookiePath, old.Path)
 		wantSecure = old.Secure
-		p = p.WithHTTPOnly(old.HTTPOnly)
-		if old.SameSite != "" {
-			p = p.WithSameSite(old.SameSite)
-		}
+		p.HTTPOnly = new(old.HTTPOnly)
+		p.SameSite = old.SameSite
 		if !old.Session && old.Expires > 0 && !fs.Changed("expires") {
-			t := cdp.TimeSinceEpoch(time.Unix(int64(math.Round(old.Expires)), 0))
-			p = p.WithExpires(&t)
+			p.Expires = cdp.TimeSinceEpoch(math.Round(old.Expires))
 		}
 	}
 	cookiePath = firstNonEmpty(cookiePath, "/")
 	if fs.Changed("secure") {
 		wantSecure = *secure
 	}
-	p = p.WithSecure(wantSecure)
+	p.Secure = new(wantSecure)
 
 	if host := firstNonEmpty(cookieDomain, hostOf(u)); !strings.HasPrefix(host, ".") && (cookieDomain == "" || len(matches) == 1) {
 		// Set through a URL so a host-only cookie stays host-only; Chrome makes
@@ -243,21 +226,22 @@ func cookieSet(ctx context.Context, variant string, port int, args []string) {
 		if wantSecure {
 			scheme = "https"
 		}
-		p = p.WithURL(scheme + "://" + host + cookiePath).WithPath(cookiePath)
+		p.URL = scheme + "://" + host + cookiePath
 	} else {
-		p = p.WithDomain(cookieDomain).WithPath(cookiePath)
+		p.Domain = cookieDomain
 	}
+	p.Path = cookiePath
 	if fs.Changed("http-only") {
-		p = p.WithHTTPOnly(*httpOnly)
+		p.HTTPOnly = httpOnly
 	}
 	if site != "" {
-		p = p.WithSameSite(site)
+		p.SameSite = site
 	}
 	if exp != nil {
-		p = p.WithExpires(exp)
+		p.Expires = cdp.TimeSinceEpoch(float64(exp.UnixMilli()) / 1000)
 	}
 
-	if err := RunBounded(tabCtx, p); err != nil {
+	if err := RunBounded(tabCtx, call(network.SetCookie, p)); err != nil {
 		fail("Chrome rejected the cookie: %v", err)
 	}
 
@@ -304,14 +288,11 @@ func cookieDelete(ctx context.Context, variant string, port int, args []string) 
 		where := firstNonEmpty(*domain, u)
 		fail("no cookie named %s for %s — `browser-tools cookie --all` lists every cookie", name, where)
 	}
-	if err := RunBounded(tabCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-		for _, c := range matches {
-			if err := network.DeleteCookies(c.Name).WithDomain(c.Domain).WithPath(c.Path).Do(ctx); err != nil {
-				return err
-			}
-		}
-		return nil
-	})); err != nil {
+	var steps []chromedp.Action[chromedp.Void]
+	for _, c := range matches {
+		steps = append(steps, call(network.DeleteCookies, network.DeleteCookiesParams{Name: c.Name, Domain: c.Domain, Path: c.Path}))
+	}
+	if err := RunBounded(tabCtx, steps...); err != nil {
 		fail("%v", err)
 	}
 	for _, c := range matches {
@@ -333,7 +314,7 @@ func hostOf(u string) string {
 }
 
 // parseExpires reads an expiry; nil means a session cookie.
-func parseExpires(s string) (*cdp.TimeSinceEpoch, error) {
+func parseExpires(s string) (*time.Time, error) {
 	s = strings.TrimSpace(s)
 	if strings.EqualFold(s, "session") {
 		return nil, nil
@@ -356,6 +337,5 @@ func parseExpires(s string) (*cdp.TimeSinceEpoch, error) {
 	} else {
 		return nil, fmt.Errorf("cannot read %q; use 30m, 12h, 7d, 2027-01-31, a Unix timestamp or session", s)
 	}
-	ts := cdp.TimeSinceEpoch(t)
-	return &ts, nil
+	return &t, nil
 }

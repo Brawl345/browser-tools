@@ -9,7 +9,6 @@ import (
 	"browser-tools/browser"
 
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/chromedp"
 	flag "github.com/spf13/pflag"
 )
 
@@ -101,13 +100,11 @@ func Reload(ctx context.Context, variant string, port int, args []string) {
 	tabCtx := MustTab(s)
 
 	w := watch(tabCtx)
-	if err := RunBounded(tabCtx, chromedp.ActionFunc(func(c context.Context) error {
-		return page.Reload().WithIgnoreCache(*hard).Do(c)
-	})); err != nil {
+	if err := RunBounded(tabCtx, call(page.Reload, page.ReloadParams{IgnoreCache: hard})); err != nil {
 		fail("%v", err)
 	}
 
 	var url string
-	_ = RunBounded(tabCtx, chromedp.Evaluate(`location.href`, &url))
+	_ = RunBounded(tabCtx, evalInto(`location.href`, &url))
 	report("Reloaded", url, WaitLoaded(ctx, tabCtx, w))
 }

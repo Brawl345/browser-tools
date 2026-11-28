@@ -27,7 +27,7 @@ func HTML(ctx context.Context, variant string, port int, args []string) {
 	tabCtx := MustTab(MustSession(ctx, variant, port))
 
 	var html string
-	if err := RunBounded(tabCtx, chromedp.OuterHTML("html", &html, chromedp.ByQuery)); err != nil {
+	if err := RunBounded(tabCtx, into(chromedp.OuterHTML(chromedp.CSS("html")), &html)); err != nil {
 		fmt.Fprintf(os.Stderr, "error getting HTML: %v\n", err)
 		os.Exit(1)
 	}

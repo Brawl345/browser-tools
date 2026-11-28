@@ -492,7 +492,7 @@ func TryLocate(ctx context.Context, s *browser.Session, sel, want string) (*Matc
 		}
 
 		var raw []byte
-		err := runWithin(tabCtx, max(time.Until(deadline), lastLookGrace), chromedp.Evaluate(script, &raw))
+		err := runWithin(tabCtx, max(time.Until(deadline), lastLookGrace), evalInto(script, &raw))
 		if err != nil {
 			lastErr = err
 			// The tab may have gone away under us, so look again at which one
@@ -550,12 +550,12 @@ func (s *scanner) step(tabCtx context.Context) {
 		return
 	}
 	if !s.used {
-		_ = RunBounded(tabCtx, chromedp.Evaluate(`window.scrollY`, &s.origin))
+		_ = RunBounded(tabCtx, evalInto(`window.scrollY`, &s.origin))
 		s.used = true
 	}
 	frac := float64(s.at) / scanSteps
 	s.at++
-	_ = RunBounded(tabCtx, chromedp.Evaluate(fmt.Sprintf(
+	_ = RunBounded(tabCtx, evalInto(fmt.Sprintf(
 		`window.scrollTo({top: (document.documentElement.scrollHeight - innerHeight) * %g, behavior: "instant"})`, frac), nil))
 }
 
@@ -564,7 +564,7 @@ func (s *scanner) restore(tabCtx context.Context) {
 		return
 	}
 	s.restored = true
-	_ = RunBounded(tabCtx, chromedp.Evaluate(fmt.Sprintf(
+	_ = RunBounded(tabCtx, evalInto(fmt.Sprintf(
 		`window.scrollTo({top: %g, behavior: "instant"})`, s.origin), nil))
 }
 
@@ -594,7 +594,7 @@ func locateError(tabCtx context.Context, sel, kind, want string, last findResult
 
 	var diag diagResult
 	var raw []byte
-	if err := RunBounded(tabCtx, chromedp.Evaluate(
+	if err := RunBounded(tabCtx, evalInto(
 		fmt.Sprintf("(%s)(%s, %s)", diagnoseScript, jsonStr(sel), jsonStr(kind)), &raw)); err == nil {
 		_ = json.Unmarshal(raw, &diag)
 	}
@@ -676,7 +676,7 @@ func probe(tabCtx context.Context, sel string, d time.Duration) int {
 	script := fmt.Sprintf("(%s)(%s, %s, %s)", findScript, jsonStr(sel), jsonStr(SelectorKind(sel)), jsonStr("probe"))
 	var res findResult
 	var raw []byte
-	if runWithin(tabCtx, d, chromedp.Evaluate(script, &raw)) != nil || json.Unmarshal(raw, &res) != nil {
+	if runWithin(tabCtx, d, evalInto(script, &raw)) != nil || json.Unmarshal(raw, &res) != nil {
 		return 0
 	}
 	return res.N

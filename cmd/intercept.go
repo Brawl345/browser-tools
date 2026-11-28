@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"os"
 	"os/signal"
@@ -17,7 +16,7 @@ import (
 )
 
 // actionFor builds the Fetch action and the log line for one paused request.
-type actionFor func(e *fetch.EventRequestPaused, n int) (chromedp.Action, string)
+type actionFor func(e *fetch.EventRequestPaused, n int) (chromedp.Action[chromedp.Void], string)
 
 func Intercept(ctx context.Context, variant string, port int, args []string) {
 	if len(args) < 1 {
@@ -76,8 +75,8 @@ func interceptBlock(variant string, port int, args []string) {
 	if err := fs.Parse(args); err != nil {
 		os.Exit(1)
 	}
-	runIntercept(variant, port, *urlPattern, *resType, func(e *fetch.EventRequestPaused, n int) (chromedp.Action, string) {
-		return fetch.FailRequest(e.RequestID, network.ErrorReasonBlockedByClient),
+	runIntercept(variant, port, *urlPattern, *resType, func(e *fetch.EventRequestPaused, n int) (chromedp.Action[chromedp.Void], string) {
+		return call(fetch.FailRequest, fetch.FailRequestParams{RequestID: e.RequestID, ErrorReason: network.ErrorReasonBlockedByClient}),
 			fmt.Sprintf("%s%s✗ BLOCK #%-4d%s", ansiBold, ansiRed, n, ansiReset)
 	})
 }
@@ -94,8 +93,8 @@ func interceptRedirect(variant string, port int, args []string) {
 		os.Exit(1)
 	}
 	target := fs.Arg(0)
-	runIntercept(variant, port, *urlPattern, *resType, func(e *fetch.EventRequestPaused, n int) (chromedp.Action, string) {
-		return fetch.ContinueRequest(e.RequestID).WithURL(target),
+	runIntercept(variant, port, *urlPattern, *resType, func(e *fetch.EventRequestPaused, n int) (chromedp.Action[chromedp.Void], string) {
+		return call(fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: e.RequestID, URL: target}),
 			fmt.Sprintf("%s%s↪ REDIR #%-4d%s → %s", ansiBold, ansiYellow, n, ansiReset, target)
 	})
 }
@@ -124,9 +123,9 @@ func interceptModify(variant string, port int, args []string) {
 		removeSet[strings.ToLower(strings.TrimSpace(name))] = struct{}{}
 	}
 
-	runIntercept(variant, port, *urlPattern, *resType, func(e *fetch.EventRequestPaused, n int) (chromedp.Action, string) {
+	runIntercept(variant, port, *urlPattern, *resType, func(e *fetch.EventRequestPaused, n int) (chromedp.Action[chromedp.Void], string) {
 		hdrs := mergeHeaders(e.Request.Headers, setEntries, removeSet)
-		return fetch.ContinueRequest(e.RequestID).WithHeaders(hdrs),
+		return call(fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: e.RequestID, Headers: hdrs}),
 			fmt.Sprintf("%s%s✎ MODIFY #%-4d%s headers", ansiBold, ansiYellow, n, ansiReset)
 	})
 }
@@ -151,14 +150,12 @@ func interceptMock(variant string, port int, args []string) {
 		}
 		mockBody = string(data)
 	}
-	encoded := base64.StdEncoding.EncodeToString([]byte(mockBody))
-
-	runIntercept(variant, port, *urlPattern, *resType, func(e *fetch.EventRequestPaused, n int) (chromedp.Action, string) {
-		p := fetch.FulfillRequest(e.RequestID, int64(*status)).WithBody(encoded)
+	runIntercept(variant, port, *urlPattern, *resType, func(e *fetch.EventRequestPaused, n int) (chromedp.Action[chromedp.Void], string) {
+		p := fetch.FulfillRequestParams{RequestID: e.RequestID, ResponseCode: int64(*status), Body: []byte(mockBody)}
 		if *contentType != "" {
-			p = p.WithResponseHeaders([]*fetch.HeaderEntry{{Name: "Content-Type", Value: *contentType}})
+			p.ResponseHeaders = []*fetch.HeaderEntry{{Name: "Content-Type", Value: *contentType}}
 		}
-		return p, fmt.Sprintf("%s%s★ MOCK  #%-4d%s %d", ansiBold, ansiGreen, n, ansiReset, *status)
+		return call(fetch.FulfillRequest, p), fmt.Sprintf("%s%s★ MOCK  #%-4d%s %d", ansiBold, ansiGreen, n, ansiReset, *status)
 	})
 }
 
@@ -177,7 +174,7 @@ func runIntercept(variant string, port int, urlPattern, resTypeFlag string, buil
 		count int
 	)
 
-	chromedp.ListenTarget(tabCtx, func(ev any) {
+	_ = chromedp.Listen(tabCtx, func(ev any) {
 		e, ok := ev.(*fetch.EventRequestPaused)
 		if !ok {
 			return
@@ -197,7 +194,7 @@ func runIntercept(variant string, port int, urlPattern, resTypeFlag string, buil
 
 		action, line := build(e, n)
 		go func() {
-			if err := chromedp.Run(tabCtx, action); err != nil {
+			if err := chromedp.Do(tabCtx, action); err != nil {
 				fmt.Printf("  %s[#%-4d error: %v]%s\n", ansiDim, n, err, ansiReset)
 				return
 			}
@@ -205,8 +202,7 @@ func runIntercept(variant string, port int, urlPattern, resTypeFlag string, buil
 		}()
 	})
 
-	enable := fetch.Enable().WithPatterns([]*fetch.RequestPattern{pattern})
-	if err := chromedp.Run(tabCtx, enable); err != nil {
+	if _, err := chromedp.Call(tabCtx, fetch.Enable, fetch.EnableParams{Patterns: []*fetch.RequestPattern{pattern}}); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}

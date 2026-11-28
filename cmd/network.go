@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"os/signal"
@@ -101,7 +102,7 @@ func Network(ctx context.Context, variant string, port int, args []string) {
 		}
 	}
 
-	chromedp.ListenTarget(tabCtx, func(ev any) {
+	_ = chromedp.Listen(tabCtx, func(ev any) {
 		switch e := ev.(type) {
 		case *network.EventRequestWillBeSent:
 			if e.RedirectResponse != nil {
@@ -126,8 +127,8 @@ func Network(ctx context.Context, variant string, port int, args []string) {
 			if e.Request.HasPostData {
 				var parts []string
 				for _, entry := range e.Request.PostDataEntries {
-					if entry.Bytes != "" {
-						parts = append(parts, entry.Bytes)
+					if len(entry.Bytes) > 0 {
+						parts = append(parts, base64.StdEncoding.EncodeToString(entry.Bytes))
 					}
 				}
 				req.body = strings.Join(parts, "")
@@ -185,16 +186,12 @@ func Network(ctx context.Context, variant string, port int, args []string) {
 			reqID := e.RequestID
 			num := req.num
 			go func() {
-				var body []byte
-				if err := chromedp.Run(tabCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-					var err error
-					body, err = network.GetResponseBody(reqID).Do(ctx)
-					return err
-				})); err != nil {
+				res, err := chromedp.Call(tabCtx, network.GetResponseBody, network.GetResponseBodyParams{RequestID: reqID})
+				if err != nil {
 					fmt.Printf("  %s[BODY  #%-4d]%s <error: %v>\n", ansiDim, num, ansiReset, err)
 					return
 				}
-				bodyStr := strings.TrimSpace(string(body))
+				bodyStr := strings.TrimSpace(string(res.Body))
 				if bodyStr == "" {
 					return
 				}
@@ -214,7 +211,7 @@ func Network(ctx context.Context, variant string, port int, args []string) {
 		}
 	})
 
-	if err := chromedp.Run(tabCtx, network.Enable()); err != nil {
+	if _, err := chromedp.Call(tabCtx, network.Enable, network.EnableParams{}); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}

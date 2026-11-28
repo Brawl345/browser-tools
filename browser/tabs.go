@@ -1,7 +1,6 @@
 package browser
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	cdpbrowser "github.com/chromedp/cdproto/browser"
-	cdp "github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 )
@@ -59,13 +57,12 @@ func (st tabState) save(port int) {
 
 // Targets returns every page tab in the order they were opened.
 func (s *Session) Targets() ([]*target.Info, error) {
-	c := chromedp.FromContext(s.brCtx)
-	all, err := target.GetTargets().Do(cdp.WithExecutor(s.brCtx, c.Browser))
+	all, err := chromedp.CallBrowser(s.brCtx, target.GetTargets, target.GetTargetsParams{})
 	if err != nil {
 		return nil, err
 	}
 	var pages []*target.Info
-	for _, t := range all {
+	for _, t := range all.TargetInfos {
 		if t.Type == "page" && t.Subtype == "" {
 			pages = append(pages, t)
 		}
@@ -215,13 +212,8 @@ func (s *Session) takeOver(fresh, pages []*target.Info, seen []TargetID) *target
 }
 
 func (s *Session) window(id TargetID) cdpbrowser.WindowID {
-	var w cdpbrowser.WindowID
-	_ = s.Do(func(ctx context.Context) error {
-		var err error
-		w, _, err = cdpbrowser.GetWindowForTarget().WithTargetID(id).Do(ctx)
-		return err
-	})
-	return w
+	res, _ := chromedp.CallBrowser(s.brCtx, cdpbrowser.GetWindowForTarget, cdpbrowser.GetWindowForTargetParams{TargetID: id})
+	return res.WindowID
 }
 
 // mostVisible is the fallback without any history: the newest tab that is
@@ -244,8 +236,7 @@ func (s *Session) visible(pages []*target.Info) []bool {
 	var wg sync.WaitGroup
 	for i, p := range pages {
 		wg.Go(func() {
-			var v bool
-			if chromedp.Run(s.Tab(p.TargetID), chromedp.Evaluate(`document.visibilityState === "visible"`, &v)) == nil {
+			if v, err := chromedp.Run(s.Tab(p.TargetID), chromedp.Evaluate[bool](`document.visibilityState === "visible"`)); err == nil {
 				flags[i].Store(v)
 			}
 		})

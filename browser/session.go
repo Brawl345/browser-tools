@@ -18,6 +18,7 @@ import (
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/remote"
 )
 
 // TargetID re-exports the cdproto target.ID type for use in cmd package.
@@ -124,8 +125,7 @@ func openFirstWindow(port int) error {
 	}
 	ctx, cancel := context.WithTimeout(brCtx, 5*time.Second)
 	defer cancel()
-	c := chromedp.FromContext(brCtx)
-	if _, err := target.CreateTarget("about:blank").WithNewWindow(true).Do(cdp.WithExecutor(ctx, c.Browser)); err != nil {
+	if _, err := chromedp.CallBrowser(ctx, target.CreateTarget, newWindowParams()); err != nil {
 		return fmt.Errorf("cannot open a browser window: %w", err)
 	}
 	return nil
@@ -139,7 +139,7 @@ func Quit(port int) error {
 		return err
 	}
 	ctx := context.Background()
-	conn, err := chromedp.DialContext(ctx, wsURL)
+	conn, err := remote.DialContext(ctx, wsURL)
 	if err != nil {
 		return err
 	}
@@ -194,19 +194,30 @@ func portInUse(port int) bool {
 	return true
 }
 
-func quietOpts() []chromedp.ContextOption {
-	return []chromedp.ContextOption{
-		chromedp.WithLogf(func(string, ...any) {}),
-		chromedp.WithErrorf(func(string, ...any) {}),
+func quietOpts() []chromedp.BrowserOption {
+	return []chromedp.BrowserOption{
+		chromedp.WithBrowserLogf(func(string, ...any) {}),
+		chromedp.WithBrowserErrorf(func(string, ...any) {}),
 	}
+}
+
+// Chrome focuses, and on macOS raises, a target created without focus=false.
+func newTabParams() target.CreateTargetParams {
+	return target.CreateTargetParams{URL: "about:blank", Focus: new(false)}
+}
+
+func newWindowParams() target.CreateTargetParams {
+	p := newTabParams()
+	p.NewWindow = new(true)
+	return p
 }
 
 // AttachTab returns a context bound to an existing tab. The returned context has
 // no cancel function on purpose - cancelling it makes chromedp close that tab.
-// The parent must already carry the browser connection: a context that has to
-// allocate one panics on its second Run once the first allocation failed.
-func AttachTab(brCtx context.Context, id TargetID) context.Context {
-	ctx, _ := chromedp.NewContext(brCtx, chromedp.WithTargetID(id))
+// The parent must already carry the browser connection, so every tab shares
+// its websocket.
+func AttachTab(brCtx context.Context, id TargetID, opts ...chromedp.ContextOption) context.Context {
+	ctx, _ := chromedp.NewContext(brCtx, append([]chromedp.ContextOption{chromedp.WithTargetID(id)}, opts...)...)
 	return ctx
 }
 
@@ -248,14 +259,14 @@ func connect(ctx context.Context, port int) (context.Context, error) {
 	// Cancellation is cut off here: chromedp closes the target of every context
 	// that ends, and with a RemoteAllocator that includes tabs attached through
 	// WithTargetID. A deadline reaching a tab context would close the user's tab.
-	allocCtx, _ := chromedp.NewRemoteAllocator(context.WithoutCancel(ctx), fmt.Sprintf("http://127.0.0.1:%d", port))
+	allocCtx, _ := remote.NewAllocator(context.WithoutCancel(ctx), fmt.Sprintf("http://127.0.0.1:%d", port))
 
 	// A chromedp context normally creates its own tab on first use. Allocating
 	// the browser by hand attaches to the websocket only, so target queries and
 	// tab listings never disturb the user's window.
-	brCtx, _ := chromedp.NewContext(allocCtx, quietOpts()...)
+	brCtx, _ := chromedp.NewContext(allocCtx)
 	c := chromedp.FromContext(brCtx)
-	b, err := c.Allocator.Allocate(brCtx)
+	b, err := c.Allocator.Allocate(brCtx, quietOpts()...)
 	if err != nil {
 		return nil, fmt.Errorf("cannot talk to the browser on port %d: %w", port, err)
 	}
@@ -270,20 +281,20 @@ func (s *Session) Tab(id TargetID) context.Context {
 	if ctx, ok := s.tabs[id]; ok {
 		return ctx
 	}
-	ctx := AttachTab(s.brCtx, id)
+	var opts []chromedp.ContextOption
 	if DialogAnswer != "" {
-		answerDialogs(ctx)
+		opts = append(opts, dialogListener(func() context.Context { return s.Tab(id) }))
 	}
+	ctx := AttachTab(s.brCtx, id, opts...)
 	s.tabs[id] = ctx
 	return ctx
 }
 
-// Do runs a browser-level CDP call. The context it hands over already carries
-// the browser executor, so domains that live outside a tab (Target, Extensions,
-// Browser) work without opening one.
+// Do runs browser-level CDP calls. The context it hands over carries the
+// browser connection, so chromedp.CallBrowser reaches domains that live outside
+// a tab (Target, Extensions, Browser) without opening one.
 func (s *Session) Do(fn func(ctx context.Context) error) error {
-	c := chromedp.FromContext(s.brCtx)
-	return fn(cdp.WithExecutor(s.brCtx, c.Browser))
+	return fn(s.brCtx)
 }
 
 // ActiveTab returns a context for the current tab, opening one when the
@@ -301,23 +312,19 @@ func (s *Session) ActiveTab() (context.Context, error) {
 
 // NewTab opens a blank tab and attaches to it.
 func (s *Session) NewTab() (context.Context, error) {
-	var id TargetID
-	err := s.Do(func(ctx context.Context) error {
-		var err error
-		id, err = target.CreateTarget("about:blank").Do(ctx)
-		if err != nil && strings.Contains(err.Error(), "no browser is open") {
-			// On macOS Chrome keeps running without a window once its last tab
-			// is closed, and only a new window can host a tab then.
-			err = KeepFront(newWindowRaise, func() error {
-				id, err = target.CreateTarget("about:blank").WithNewWindow(true).Do(ctx)
-				return err
-			})
-		}
-		return err
-	})
+	res, err := chromedp.CallBrowser(s.brCtx, target.CreateTarget, newTabParams())
+	if err != nil && strings.Contains(err.Error(), "no browser is open") {
+		// On macOS Chrome keeps running without a window once its last tab
+		// is closed, and only a new window can host a tab then.
+		err = KeepFront(newWindowRaise, func() error {
+			res, err = chromedp.CallBrowser(s.brCtx, target.CreateTarget, newWindowParams())
+			return err
+		})
+	}
 	if err != nil {
 		return nil, err
 	}
+	id := res.TargetID
 	s.MakeCurrent(id)
 	return s.Tab(id), nil
 }
@@ -333,38 +340,41 @@ func (s *Session) ActivateTabByID(id string) error {
 }
 
 func (s *Session) activate(id TargetID) error {
-	c := chromedp.FromContext(s.brCtx)
 	return KeepFront(activateRaiseWindow, func() error {
-		return target.ActivateTarget(id).Do(cdp.WithExecutor(s.brCtx, c.Browser))
+		_, err := chromedp.CallBrowser(s.brCtx, target.ActivateTarget, target.ActivateTargetParams{TargetID: id})
+		return err
 	})
 }
 
 // CloseTabByID closes a tab by its target ID.
 func (s *Session) CloseTabByID(id string) error {
-	c := chromedp.FromContext(s.brCtx)
-	return target.CloseTarget(target.ID(id)).Do(cdp.WithExecutor(s.brCtx, c.Browser))
+	_, err := chromedp.CallBrowser(s.brCtx, target.CloseTarget, target.CloseTargetParams{TargetID: target.ID(id)})
+	return err
 }
 
 // StartNavigate fires a navigation without waiting for the page to fully load.
-func StartNavigate(url string) chromedp.ActionFunc {
-	return func(ctx context.Context) error {
-		_, _, _, _, err := page.Navigate(url).Do(ctx)
+func StartNavigate(url string) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		_, err := cdp.Call(ctx, t, page.Navigate, page.NavigateParams{URL: url})
 		return err
-	}
+	})
 }
 
 // ActivateCurrentTab brings the current tab and its window into focus.
-func ActivateCurrentTab() chromedp.ActionFunc {
-	return func(ctx context.Context) error {
-		c := chromedp.FromContext(ctx)
-		return target.ActivateTarget(c.Target.TargetID).Do(cdp.WithExecutor(ctx, c.Browser))
-	}
+func ActivateCurrentTab() chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		_, err := chromedp.CallBrowser(ctx, target.ActivateTarget, target.ActivateTargetParams{TargetID: t.TargetID})
+		return err
+	})
 }
 
 // SelectCurrentTab selects the current tab in its window, leaving the frontmost
 // app in front.
-func SelectCurrentTab() chromedp.ActionFunc {
-	return func(ctx context.Context) error {
-		return KeepFront(activateRaiseWindow, func() error { return ActivateCurrentTab().Do(ctx) })
-	}
+func SelectCurrentTab() chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		return KeepFront(activateRaiseWindow, func() error {
+			_, err := ActivateCurrentTab()(ctx, t)
+			return err
+		})
+	})
 }

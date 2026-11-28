@@ -69,30 +69,31 @@ func PDF(ctx context.Context, variant string, port int, args []string) {
 
 	tabCtx := MustTab(MustSession(ctx, variant, port))
 
-	params := page.PrintToPDF().
-		WithPaperWidth(paper[0]).
-		WithPaperHeight(paper[1]).
-		WithLandscape(*landscape).
-		WithScale(*scale).
-		WithMarginTop(*margin).
-		WithMarginBottom(*margin).
-		WithMarginLeft(*margin).
-		WithMarginRight(*margin).
-		WithPrintBackground(!*noBackground).
-		WithDisplayHeaderFooter(showHeaderFooter).
-		WithHeaderTemplate(header).
-		WithFooterTemplate(footer).
-		WithPageRanges(*pageRanges)
+	params := page.PrintToPDFParams{
+		PaperWidth:          paper[0],
+		PaperHeight:         paper[1],
+		Landscape:           landscape,
+		Scale:               *scale,
+		MarginTop:           margin,
+		MarginBottom:        margin,
+		MarginLeft:          margin,
+		MarginRight:         margin,
+		PrintBackground:     new(!*noBackground),
+		DisplayHeaderFooter: new(showHeaderFooter),
+		HeaderTemplate:      header,
+		FooterTemplate:      footer,
+		PageRanges:          *pageRanges,
+		// Chrome picks its own default for an omitted value.
+		GenerateTaggedPDF:       new(false),
+		GenerateDocumentOutline: new(false),
+	}
 
-	var buf []byte
-	if err := chromedp.Run(tabCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-		var err error
-		buf, _, err = params.Do(ctx)
-		return err
-	})); err != nil {
+	res, err := chromedp.Call(tabCtx, page.PrintToPDF, params)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
+	buf := res.Data
 
 	var path string
 	if *output != "" {

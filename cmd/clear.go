@@ -6,10 +6,10 @@ import (
 	"net/url"
 	"os"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/domstorage"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/cdproto/storage"
 	"github.com/chromedp/chromedp"
 	flag "github.com/spf13/pflag"
@@ -54,7 +54,8 @@ func Clear(ctx context.Context, variant string, port int, args []string) {
 
 	var currentURL, origin string
 	if *doLocalStorage || *doSession || *doIndexedDB || *doCacheStorage || *doServiceWorkers || (*doCookies && !*allOrigins) {
-		if err := chromedp.Run(tabCtx, chromedp.Location(&currentURL)); err != nil {
+		var err error
+		if currentURL, err = chromedp.Run(tabCtx, chromedp.Location()); err != nil {
 			fmt.Fprintf(os.Stderr, "error getting current URL: %v\n", err)
 			os.Exit(1)
 		}
@@ -65,10 +66,9 @@ func Clear(ctx context.Context, variant string, port int, args []string) {
 
 	if *doCache && !*doServiceWorkers {
 		var swCount int
-		_ = chromedp.Run(tabCtx, chromedp.Evaluate(
+		_ = chromedp.Do(tabCtx, evalInto(
 			`navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(r => r.length) : 0`,
-			&swCount,
-			func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) },
+			&swCount, chromedp.EvalAwaitPromise,
 		))
 		if swCount > 0 {
 			fmt.Fprintf(os.Stderr, "  %s⚠ %d service worker(s) active — HTTP cache clear is likely ineffective; add --service-workers%s\n", ansiYellow, swCount, ansiReset)
@@ -82,9 +82,7 @@ func Clear(ctx context.Context, variant string, port int, args []string) {
 			fmt.Fprintf(os.Stderr, "  %sskip %s — no valid origin%s\n", ansiDim, label, ansiReset)
 			return
 		}
-		err := chromedp.Run(tabCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-			return storage.ClearDataForOrigin(origin, types).Do(ctx)
-		}))
+		_, err := chromedp.Call(tabCtx, storage.ClearDataForOrigin, storage.ClearDataForOriginParams{Origin: origin, StorageTypes: types})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "  error clearing %s: %v\n", label, err)
 			ok = false
@@ -95,9 +93,7 @@ func Clear(ctx context.Context, variant string, port int, args []string) {
 
 	if *doCookies {
 		if *allOrigins {
-			err := chromedp.Run(tabCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-				return storage.ClearCookies().Do(ctx)
-			}))
+			_, err := chromedp.Call(tabCtx, storage.ClearCookies, storage.ClearCookiesParams{})
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "  error clearing cookies: %v\n", err)
 				ok = false
@@ -106,21 +102,16 @@ func Clear(ctx context.Context, variant string, port int, args []string) {
 			}
 		} else {
 			// fetch cookies for current URL, delete each by name+URL
-			var cookies []*network.Cookie
-			if err := chromedp.Run(tabCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-				var err error
-				cookies, err = network.GetCookies().WithURLs([]string{currentURL}).Do(ctx)
-				return err
-			})); err != nil {
+			res, err := chromedp.Call(tabCtx, network.GetCookies, network.GetCookiesParams{URLs: []string{currentURL}})
+			cookies := res.Cookies
+			if err != nil {
 				fmt.Fprintf(os.Stderr, "  error fetching cookies: %v\n", err)
 				ok = false
 			} else if len(cookies) == 0 {
 				fmt.Printf("  %s✓%s cookies  %s(none found for %s)%s\n", ansiGreen, ansiReset, ansiDim, origin, ansiReset)
 			} else {
 				for _, c := range cookies {
-					_ = chromedp.Run(tabCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-						return network.DeleteCookies(c.Name).WithURL(currentURL).Do(ctx)
-					}))
+					_, _ = chromedp.Call(tabCtx, network.DeleteCookies, network.DeleteCookiesParams{Name: c.Name, URL: currentURL})
 				}
 				fmt.Printf("  %s✓%s cookies  %s(%d deleted for %s)%s\n", ansiGreen, ansiReset, ansiDim, len(cookies), origin, ansiReset)
 			}
@@ -128,9 +119,7 @@ func Clear(ctx context.Context, variant string, port int, args []string) {
 	}
 
 	if *doCache {
-		err := chromedp.Run(tabCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-			return network.ClearBrowserCache().Do(ctx)
-		}))
+		_, err := chromedp.Call(tabCtx, network.ClearBrowserCache, cdp.Empty{})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "  error clearing cache: %v\n", err)
 			ok = false
@@ -146,15 +135,10 @@ func Clear(ctx context.Context, variant string, port int, args []string) {
 		if origin == "" {
 			fmt.Fprintf(os.Stderr, "  %sskip sessionStorage — no valid origin%s\n", ansiDim, ansiReset)
 		} else {
-			err := chromedp.Run(tabCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-				if err := domstorage.Enable().Do(ctx); err != nil {
-					return err
-				}
-				return domstorage.Clear(&domstorage.StorageID{
-					SecurityOrigin: origin,
-					IsLocalStorage: false,
-				}).Do(ctx)
-			}))
+			err := chromedp.Do(tabCtx,
+				call(domstorage.Enable, cdp.Empty{}),
+				call(domstorage.Clear, domstorage.ClearParams{StorageID: &domstorage.StorageID{SecurityOrigin: origin}}),
+			)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "  error clearing sessionStorage: %v\n", err)
 				ok = false
@@ -174,9 +158,7 @@ func Clear(ctx context.Context, variant string, port int, args []string) {
 	}
 
 	if *doCache {
-		err := chromedp.Run(tabCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-			return page.Reload().WithIgnoreCache(true).Do(ctx)
-		}))
+		_, err := chromedp.Call(tabCtx, page.Reload, page.ReloadParams{IgnoreCache: new(true)})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "  error hard-reloading: %v\n", err)
 			ok = false

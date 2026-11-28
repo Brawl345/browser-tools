@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 
 	cdpbrowser "github.com/chromedp/cdproto/browser"
-	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	flag "github.com/spf13/pflag"
@@ -44,14 +43,11 @@ func Download(ctx context.Context, variant string, port int, args []string) {
 	defer os.RemoveAll(tmpDir)
 
 	// Configure download behavior on the Browser level.
-	if err := chromedp.Run(tabCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-		c := chromedp.FromContext(ctx)
-		return cdpbrowser.
-			SetDownloadBehavior(cdpbrowser.SetDownloadBehaviorBehaviorAllowAndName).
-			WithDownloadPath(tmpDir).
-			WithEventsEnabled(true).
-			Do(cdp.WithExecutor(ctx, c.Browser))
-	})); err != nil {
+	if _, err := chromedp.CallBrowser(tabCtx, cdpbrowser.SetDownloadBehavior, cdpbrowser.SetDownloadBehaviorParams{
+		Behavior:      cdpbrowser.SetDownloadBehaviorBehaviorAllowAndName,
+		DownloadPath:  tmpDir,
+		EventsEnabled: new(true),
+	}); err != nil {
 		fmt.Fprintf(os.Stderr, "error setting download behavior: %v\n", err)
 		os.Exit(1)
 	}
@@ -64,7 +60,7 @@ func Download(ctx context.Context, variant string, port int, args []string) {
 	beginCh := make(chan downloadInfo, 1)
 	doneCh := make(chan error, 1)
 
-	chromedp.ListenBrowser(tabCtx, func(ev any) {
+	_ = chromedp.ListenBrowser(tabCtx, func(ev any) {
 		switch e := ev.(type) {
 		case *cdpbrowser.EventDownloadWillBegin:
 			select {
@@ -88,7 +84,7 @@ func Download(ctx context.Context, variant string, port int, args []string) {
 	})
 
 	// Click the element to trigger the download.
-	if err := PointerAt(tabCtx, m.X, m.Y, input.Left, 1); err != nil {
+	if err := PointerAt(tabCtx, m.X, m.Y, input.MouseButtonLeft, 1); err != nil {
 		fail("%v", err)
 	}
 

@@ -38,7 +38,11 @@
 
           # Update the hash if go dependencies change!
           # vendorHash = pkgs.lib.fakeHash;
-          vendorHash = "sha256-r2wt5SYk3SDNljfAheWQrJ92t9CbLEoMxdHIt7jAovs=";
+          vendorHash = "sha256-kBv2zao12yQ7i0etjdHxnulQk4JHESnsI3sM+dte94E=";
+
+          # The e2e tests need a real Chrome; -short runs the unit tests only.
+          checkFlags = [ "-short" ];
+          nativeCheckInputs = [ pkgs.ps ];
 
           ldflags = [
             "-s"

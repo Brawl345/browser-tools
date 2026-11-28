@@ -14,32 +14,31 @@ import (
 // Empty leaves dialogs alone.
 var DialogAnswer string
 
-// answerDialogs closes every dialog the tab opens while this process is
+// dialogListener closes every dialog the tab opens while this process is
 // attached, so the page and the command waiting on it carry on.
-func answerDialogs(tabCtx context.Context) {
-	chromedp.ListenTarget(tabCtx, func(ev any) {
+func dialogListener(tabCtx func() context.Context) chromedp.ContextOption {
+	return chromedp.WithListener(func(ev any) {
 		if e, ok := ev.(*page.EventJavascriptDialogOpening); ok {
-			go answerDialog(tabCtx, e.Type, e.Message, e.DefaultPrompt)
+			go answerDialog(tabCtx(), e.Type, e.Message, e.DefaultPrompt)
 		}
 	})
 }
 
 func answerDialog(tabCtx context.Context, kind page.DialogType, message, defaultPrompt string) {
-	accept := DialogAnswer != "dismiss"
-	p := page.HandleJavaScriptDialog(accept)
+	p := page.HandleJavaScriptDialogParams{Accept: DialogAnswer != "dismiss"}
 	verdict := "dismissed"
-	if accept {
+	if p.Accept {
 		verdict = "accepted"
 		if kind == page.DialogTypePrompt {
 			text := defaultPrompt
 			if DialogAnswer != "accept" {
 				text = DialogAnswer
 			}
-			p = p.WithPromptText(text)
+			p.PromptText = text
 			verdict = fmt.Sprintf("answered %q", text)
 		}
 	}
-	if err := chromedp.Run(tabCtx, p); err != nil {
+	if _, err := chromedp.Call(tabCtx, page.HandleJavaScriptDialog, p); err != nil {
 		fmt.Fprintf(os.Stderr, "dialog: %s could not be closed: %v\n", describeDialog(string(kind), message), err)
 		return
 	}

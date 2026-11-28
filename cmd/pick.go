@@ -9,7 +9,6 @@ import (
 
 	"browser-tools/browser"
 
-	chromedpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	flag "github.com/spf13/pflag"
 )
@@ -125,7 +124,7 @@ func PickElement(ctx context.Context, variant string, port int, args []string) {
 
 	tabCtx := MustTab(MustSession(context.Background(), variant, port))
 
-	if err := chromedp.Run(tabCtx, browser.ActivateCurrentTab()); err != nil {
+	if err := chromedp.Do(tabCtx, browser.ActivateCurrentTab()); err != nil {
 		fmt.Fprintf(os.Stderr, "error bringing tab to front: %v\n", err)
 		os.Exit(1)
 	}
@@ -138,10 +137,8 @@ func PickElement(ctx context.Context, variant string, port int, args []string) {
 	expr := strings.Replace(pickScript, "__PICK_MESSAGE__", string(msgJSON), 1)
 	expr = strings.Replace(expr, "__BUILD_INFO__", buildElementInfoFn, 1)
 
-	var raw []byte
-	if err := chromedp.Run(tabCtx, chromedp.Evaluate(expr, &raw, func(p *chromedpruntime.EvaluateParams) *chromedpruntime.EvaluateParams {
-		return p.WithAwaitPromise(true)
-	})); err != nil {
+	raw, err := chromedp.Run(tabCtx, chromedp.Evaluate[[]byte](expr, chromedp.EvalAwaitPromise))
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}

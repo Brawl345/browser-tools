@@ -49,7 +49,7 @@ func Upload(ctx context.Context, variant string, port int, args []string) {
 		fail("%s sits inside a shadow root — file inputs must be in the main document", sel)
 	}
 
-	if err := RunBounded(m.Tab, chromedp.SetUploadFiles(m.Path, files, chromedp.ByQuery)); err != nil {
+	if err := RunBounded(m.Tab, chromedp.SetUploadFiles(chromedp.CSS(m.Path), files)); err != nil {
 		fail("%v", err)
 	}
 
