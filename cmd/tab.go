@@ -40,7 +40,11 @@ func Tab(ctx context.Context, variant string, port int, args []string) {
 		return
 	case *refreshIdx > 0:
 		t := mustTabAt(tabs, *refreshIdx)
-		if err := chromedp.Do(s.Tab(browser.TargetID(t.ID)), chromedp.Reload()); err != nil {
+		tabCtx := s.Tab(browser.TargetID(t.ID))
+		if err := RunBounded(tabCtx); err != nil {
+			fail("cannot reload the tab: %v", err)
+		}
+		if err := chromedp.Do(tabCtx, chromedp.Reload()); err != nil {
 			fail("cannot reload the tab: %v", err)
 		}
 		return

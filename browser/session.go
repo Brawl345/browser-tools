@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -212,13 +213,49 @@ func newWindowParams() target.CreateTargetParams {
 	return p
 }
 
-// AttachTab returns a context bound to an existing tab. The returned context has
-// no cancel function on purpose - cancelling it makes chromedp close that tab.
-// The parent must already carry the browser connection, so every tab shares
-// its websocket.
+// ErrStillAttaching is returned when a tab did not finish attaching in time.
+var ErrStillAttaching = errors.New("the tab is still attaching")
+
+type attachKey struct{}
+
+type attachment struct {
+	done chan struct{}
+	err  error
+}
+
+// AttachTab returns a context bound to an existing tab and starts attaching to
+// it. The parent must already carry the browser connection, so every tab
+// shares its websocket.
 func AttachTab(brCtx context.Context, id TargetID, opts ...chromedp.ContextOption) context.Context {
-	ctx, _ := chromedp.NewContext(brCtx, append([]chromedp.ContextOption{chromedp.WithTargetID(id)}, opts...)...)
-	return ctx
+	opts = append([]chromedp.ContextOption{chromedp.WithTargetID(id), chromedp.WithDetachOnCancel()}, opts...)
+	ctx, _ := chromedp.NewContext(brCtx, opts...)
+	a := &attachment{done: make(chan struct{})}
+	// chromedp runs a target's read loop on the context of its first call, so
+	// that call must carry no deadline or the tab stops answering for good.
+	go func() {
+		a.err = chromedp.Do(ctx)
+		close(a.done)
+	}()
+	return context.WithValue(ctx, attachKey{}, a)
+}
+
+// RunWithin runs an action on a tab from AttachTab and ends it after d.
+func RunWithin[T any](tabCtx context.Context, d time.Duration, action chromedp.Action[T]) (T, error) {
+	var zero T
+	deadline := time.Now().Add(d)
+	if a, ok := tabCtx.Value(attachKey{}).(*attachment); ok {
+		select {
+		case <-a.done:
+			if a.err != nil {
+				return zero, a.err
+			}
+		case <-time.After(d):
+			return zero, ErrStillAttaching
+		}
+	}
+	ctx, cancel := context.WithDeadline(tabCtx, deadline)
+	defer cancel()
+	return chromedp.Run(ctx, action)
 }
 
 // TabInfo holds display information about a browser tab.
@@ -256,9 +293,8 @@ func Open(ctx context.Context, variant string, port int) (*Session, error) {
 
 // connect returns a context holding a browser-level connection.
 func connect(ctx context.Context, port int) (context.Context, error) {
-	// Cancellation is cut off here: chromedp closes the target of every context
-	// that ends, and with a RemoteAllocator that includes tabs attached through
-	// WithTargetID. A deadline reaching a tab context would close the user's tab.
+	// Cancellation is cut off here: the --timeout deadline reaching the tab
+	// contexts would detach them while the command still reports its result.
 	allocCtx, _ := remote.NewAllocator(context.WithoutCancel(ctx), fmt.Sprintf("http://127.0.0.1:%d", port))
 
 	// A chromedp context normally creates its own tab on first use. Allocating

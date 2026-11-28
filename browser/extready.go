@@ -52,27 +52,13 @@ func waitForExtensions(variant string, port int) {
 				attached[id] = AttachTab(brCtx, t.TargetID)
 			}
 			// A worker answers only once its top-level code has run.
-			if evalWithin(attached[id], time.Until(deadline)) {
+			if _, err := RunWithin(attached[id], time.Until(deadline), chromedp.Evaluate[int](`1`)); err == nil {
 				delete(pending, id)
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	time.Sleep(extensionSettle)
-}
-
-func evalWithin(ctx context.Context, d time.Duration) bool {
-	done := make(chan error, 1)
-	go func() {
-		_, err := chromedp.Run(ctx, chromedp.Evaluate[int](`1`))
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		return err == nil
-	case <-time.After(d):
-		return false
-	}
 }
 
 func extensionID(url string) (string, bool) {

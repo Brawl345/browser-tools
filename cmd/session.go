@@ -7,14 +7,12 @@ import (
 	"fmt"
 	"os"
 	"reflect"
-	"slices"
 	"time"
 
 	"browser-tools/browser"
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/input"
-	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 )
 
@@ -44,15 +42,13 @@ func MustTab(s *browser.Session) context.Context {
 	return tabCtx
 }
 
-// ErrTabStalled is returned when a tab stops answering, which is what happens
-// when the page closes its own tab while a command is still working on it.
-var ErrTabStalled = errors.New("the tab stopped answering (it may have been closed)")
+// ErrTabStalled is returned when a tab does not answer in time, for example
+// while a script keeps it busy or a dialog is open.
+var ErrTabStalled = errors.New("the tab stopped answering")
 
 var ErrTabClosed = errors.New("the tab was closed")
 
-// tabPatience bounds a single round trip to a tab. Contexts here carry no
-// cancellation on purpose - cancelling one closes the user's tab - so the bound
-// has to live outside the context.
+// tabPatience bounds a single round trip to a tab.
 const tabPatience = 3 * time.Second
 
 // explainTabError turns the errors a tab round trip ends with into what
@@ -62,7 +58,7 @@ func explainTabError(err error) string {
 	case errors.Is(err, ErrTabClosed):
 		return "the tab was closed"
 	case errors.Is(err, ErrTabStalled):
-		return "the tab stopped answering: a script is keeping it busy, or it was closed"
+		return "the tab stopped answering: a script or a dialog is keeping it busy"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return "the connection to the tab was lost: it crashed or was closed"
 	default:
@@ -82,41 +78,27 @@ func runWithin(tabCtx context.Context, d time.Duration, actions ...chromedp.Acti
 	if d <= 0 {
 		return ErrTabStalled
 	}
-	errc := make(chan error, 1)
-	go func() { errc <- chromedp.Do(tabCtx, actions...) }()
-	select {
-	case err := <-errc:
-		if errors.Is(err, chromedp.ErrTargetDetached) {
-			return ErrTabClosed
-		}
-		return err
-	case <-time.After(d):
-		if tabGone(tabCtx) {
-			return ErrTabClosed
-		}
+	_, err := browser.RunWithin(tabCtx, d, chromedp.Steps(actions...))
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, chromedp.ErrTargetDetached), tabDetached(tabCtx):
+		return ErrTabClosed
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, browser.ErrStillAttaching):
 		return ErrTabStalled
 	}
+	return err
 }
 
-func tabGone(tabCtx context.Context) bool {
-	c := chromedp.FromContext(tabCtx)
-	if c == nil || c.Browser == nil || c.Target == nil {
+func tabDetached(tabCtx context.Context) bool {
+	ch, err := chromedp.Detached(tabCtx)
+	if err != nil {
 		return false
 	}
-	id := c.Target.TargetID
-	gone := make(chan bool, 1)
-	go func() {
-		all, err := cdp.Call(context.Background(), c.Browser, target.GetTargets, target.GetTargetsParams{})
-		if err != nil {
-			gone <- false
-			return
-		}
-		gone <- !slices.ContainsFunc(all.TargetInfos, func(t *target.Info) bool { return t.TargetID == id })
-	}()
 	select {
-	case g := <-gone:
-		return g
-	case <-time.After(time.Second):
+	case <-ch:
+		return true
+	default:
 		return false
 	}
 }

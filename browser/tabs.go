@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	cdpbrowser "github.com/chromedp/cdproto/browser"
@@ -232,25 +231,14 @@ func (s *Session) mostVisible(pages []*target.Info) *target.Info {
 // in their window, so a tab busy with a long script costs no more than one that
 // answers straight away.
 func (s *Session) visible(pages []*target.Info) []bool {
-	flags := make([]atomic.Bool, len(pages))
+	out := make([]bool, len(pages))
 	var wg sync.WaitGroup
 	for i, p := range pages {
 		wg.Go(func() {
-			if v, err := chromedp.Run(s.Tab(p.TargetID), chromedp.Evaluate[bool](`document.visibilityState === "visible"`)); err == nil {
-				flags[i].Store(v)
-			}
+			v, err := RunWithin(s.Tab(p.TargetID), probeTimeout, chromedp.Evaluate[bool](`document.visibilityState === "visible"`))
+			out[i] = err == nil && v
 		})
 	}
-	done := make(chan struct{})
-	go func() { wg.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(probeTimeout):
-		// Probes are left running. Cancelling one would close its tab.
-	}
-	out := make([]bool, len(pages))
-	for i := range flags {
-		out[i] = flags[i].Load()
-	}
+	wg.Wait()
 	return out
 }

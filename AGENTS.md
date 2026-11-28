@@ -14,7 +14,7 @@ Every command has to come back with a result inside `--timeout`. Waiting for an 
 
 `browser/tabs.go` decides the current tab from a per-port state file, because CDP cannot tell which tab is selected: `visibilityState` and `hasFocus()` lie while the window is covered or in the background, and `getTargets` order is not creation order. Input sent to a tab in the background of its window hangs, so a tab that becomes current without the user's doing is activated.
 
-On macOS Chrome launches with `--no-startup-window` and gets its first window over CDP, because its own startup window activates the app. `browser.KeepFront` wraps `Target.activateTarget` and re-activates the previously frontmost app. `Target.createTarget` and `Page.navigate` never raise the window.
+On macOS Chrome launches with `--no-startup-window` and gets its first window over CDP, because its own startup window activates the app. `browser.KeepFront` wraps `Target.activateTarget` and re-activates the previously frontmost app. `Page.navigate` never raises the window; `Target.createTarget` raises it unless the request carries `focus: false`, so every call sends `Focus: new(false)` (an unset `*bool` is left out of the request).
 
 `cmd/settle.go` holds the waiting that follows an action: `SettleAfter` around anything that changes the page, `WaitLoaded` after a navigation.
 
@@ -39,27 +39,11 @@ The e2e tests run the built binary and check its output, so they need no change 
 
 Never query the Chrome RDP API manually.
 
-## NEVER call cancel functions on existing tabs
+## Tab contexts
 
-`chromedp.NewContext` with `chromedp.WithTargetID` on an **existing** tab sets `c.first = true` internally.
-Calling the cancel function makes chromedp call `target.CloseTarget`, which closes the tab.
+Create tab contexts only through `browser.AttachTab` (or `Session.Tab`). It adds `chromedp.WithDetachOnCancel()`, because without it ending a `WithTargetID` context closes the user's tab, and child contexts do not inherit the option. It also attaches with a call that carries no deadline: chromedp runs a target's read loop on the context of the first call, and once that deadline passes the tab never answers again. Deadlines belong on later calls only.
 
-### Rule
-
-```go
-// ✅ correct: discard cancel
-tabCtx, _ := chromedp.NewContext(brCtx, chromedp.WithTargetID(id))
-
-// ❌ wrong: closes the tab
-tabCtx, cancel := chromedp.NewContext(brCtx, chromedp.WithTargetID(id))
-defer cancel()
-```
-
-This applies to every context that attaches to a tab: `browser.AttachTab` and everything built on it, including tabs from `Session.NewTab`.
-
-The goroutine leaks this causes are irrelevant for a CLI tool (the process exits shortly after anyway).
-
-Tab contexts must derive from the session's browser context. One derived from the allocator opens its own websocket, and its second `Run` after a failed connect panics with `close of closed channel`.
+Tab contexts derive from the session's browser context, so all of them share one websocket.
 
 ## Per-session CDP state
 
@@ -67,4 +51,4 @@ Every command is its own process, so anything a CDP session sets (Emulation over
 
 ## Bound every round trip to a tab
 
-Because those contexts carry no cancellation, `chromedp.Run` against a tab that has closed itself never returns. Pages do close their own tab: a Tampermonkey install dialog vanishes the moment the button is clicked. Use `cmd.RunBounded` instead of `chromedp.Run` for anything aimed at a tab.
+A tab whose page is busy or shows a dialog never answers. Use `cmd.RunBounded` instead of `chromedp.Do` for anything aimed at a tab: it waits for the attach and ends the call with a deadline derived from the tab context, which ends only that call. A tab that closes itself (a Tampermonkey install dialog vanishes the moment the button is clicked) ends a waiting call with `chromedp.ErrTargetDetached`, which `RunBounded` reports as `ErrTabClosed`.
