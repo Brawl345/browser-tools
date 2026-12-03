@@ -2,11 +2,16 @@ package browser
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
@@ -24,8 +29,11 @@ const (
 // waitForExtensions returns once every installed extension with a background
 // script has had time to set itself up. Until then an extension misses what
 // the first command does: Tampermonkey lets a .user.js load as plain text.
-func waitForExtensions(variant string, port int) {
+func waitForExtensions(variant string, port int, args []string) {
 	pending := backgroundExtensions(UserDataDir(variant))
+	for _, id := range loadedExtensions(args) {
+		pending[id] = true
+	}
 	if len(pending) == 0 {
 		return
 	}
@@ -105,6 +113,73 @@ func backgroundExtensions(userDataDir string) map[string]bool {
 		}
 	}
 	return out
+}
+
+// An extension from --load-extension can be missing from the profile, so its ID is derived from the flag.
+func loadedExtensions(args []string) []string {
+	var ids []string
+	for _, arg := range args {
+		list, ok := strings.CutPrefix(arg, "--load-extension=")
+		if !ok {
+			continue
+		}
+		for dir := range strings.SplitSeq(list, ",") {
+			if id, ok := unpackedExtensionID(dir); ok {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}
+
+func unpackedExtensionID(dir string) (string, bool) {
+	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		return "", false
+	}
+	var manifest struct {
+		Key        string          `json:"key"`
+		Background json.RawMessage `json:"background"`
+	}
+	if json.Unmarshal(data, &manifest) != nil || len(manifest.Background) == 0 {
+		return "", false
+	}
+	if manifest.Key != "" {
+		key, err := base64.StdEncoding.DecodeString(manifest.Key)
+		if err != nil {
+			return "", false
+		}
+		return extensionIDFor(key), true
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", false
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = real
+	}
+	if runtime.GOOS == "windows" {
+		var b []byte
+		for _, u := range utf16.Encode([]rune(strings.ToLower(abs))) {
+			b = append(b, byte(u), byte(u>>8))
+		}
+		return extensionIDFor(b), true
+	}
+	return extensionIDFor([]byte(abs)), true
+}
+
+// extensionIDFor maps the first 16 bytes of a SHA-256 to the letters a–p, as Chrome does.
+func extensionIDFor(b []byte) string {
+	sum := sha256.Sum256(b)
+	id := make([]byte, 32)
+	for i, c := range hex.EncodeToString(sum[:16]) {
+		if c <= '9' {
+			id[i] = byte('a' + c - '0')
+		} else {
+			id[i] = byte('a' + 10 + c - 'a')
+		}
+	}
+	return string(id)
 }
 
 func noReasons(raw json.RawMessage) bool {

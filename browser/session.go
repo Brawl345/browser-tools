@@ -104,7 +104,7 @@ func Launch(variant string, port int, extra ...string) error {
 			return err
 		}
 	}
-	waitForExtensions(variant, port)
+	waitForExtensions(variant, port, extra)
 	return nil
 }
 
