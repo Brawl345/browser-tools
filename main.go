@@ -136,7 +136,7 @@ func usage() {
 func main() {
 	flag.Usage = usage
 	flag.SetInterspersed(false)
-	flag.CommandLine.Parse(hoistGlobalFlags(os.Args[1:]))
+	_ = flag.CommandLine.Parse(hoistGlobalFlags(os.Args[1:]))
 
 	if flag.NArg() < 1 {
 		usage()

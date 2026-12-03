@@ -39,7 +39,7 @@ func runMain(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	defer os.RemoveAll(tmp)
+	defer func() { _ = os.RemoveAll(tmp) }()
 
 	binary = filepath.Join(tmp, "browser-tools")
 	if runtime.GOOS == "windows" {
@@ -61,9 +61,16 @@ func runMain(m *testing.M) int {
 
 	profileDir = filepath.Join(tmp, "profile")
 	variant = testBrowser()
-	os.Setenv("BROWSER_TOOLS_USER_DATA_DIR", profileDir)
-	os.Setenv("BROWSER_TOOLS_NO_UPDATE_CHECK", "1")
-	os.Setenv("BROWSER_TOOLS_BROWSER", variant)
+	for k, v := range map[string]string{
+		"BROWSER_TOOLS_USER_DATA_DIR":   profileDir,
+		"BROWSER_TOOLS_NO_UPDATE_CHECK": "1",
+		"BROWSER_TOOLS_BROWSER":         variant,
+	} {
+		if err := os.Setenv(k, v); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
 
 	quitBrowser()
 	if out, err := exec.Command(binary, "--port", port, "start").CombinedOutput(); err != nil {
@@ -99,16 +106,16 @@ func pageHandler() http.Handler {
 	mux.Handle("/", http.FileServer(http.Dir("testdata")))
 	mux.HandleFunc("/slow", func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(1500 * time.Millisecond)
-		fmt.Fprint(w, "<!doctype html><title>Slow</title><p id=slow>done</p>")
+		_, _ = fmt.Fprint(w, "<!doctype html><title>Slow</title><p id=slow>done</p>")
 	})
 	mux.HandleFunc("/set-cookie", func(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: "server", Value: "1", Path: "/", HttpOnly: true})
-		fmt.Fprint(w, "<!doctype html><title>Cookie</title><p>set</p>")
+		_, _ = fmt.Fprint(w, "<!doctype html><title>Cookie</title><p>set</p>")
 	})
 	mux.HandleFunc("/download", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", `attachment; filename="report.txt"`)
 		w.Header().Set("Content-Type", "text/plain")
-		fmt.Fprint(w, "report body")
+		_, _ = fmt.Fprint(w, "report body")
 	})
 	mux.HandleFunc("/redirect", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/list.html", http.StatusFound)

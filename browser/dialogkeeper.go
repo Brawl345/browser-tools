@@ -106,7 +106,7 @@ func RunDialogKeeper(port int) error {
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	k := &keeper{conn: conn, port: port, pending: map[int64]func(*cdproto.Message){}, attached: map[target.ID]bool{}}
 	k.send("", "Target.setDiscoverTargets", map[string]any{"discover": true}, nil)
@@ -222,7 +222,7 @@ func browserWSURL(port int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var v struct {
 		WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
 	}

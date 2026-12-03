@@ -160,7 +160,7 @@ func latestCommit(ctx context.Context, client *http.Client) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("github API returned %s", resp.Status)
 	}
@@ -192,7 +192,7 @@ func releaseAsset(ctx context.Context, client *http.Client, name string) (url, d
 	if err != nil {
 		return "", "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return "", "", fmt.Errorf("github API returned %s", resp.Status)
 	}
@@ -223,7 +223,7 @@ func download(ctx context.Context, client *http.Client, url string) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("download failed: %s", resp.Status)
 	}
@@ -237,7 +237,7 @@ func zipEntry(zr *zip.Reader, name string) ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
-			defer rc.Close()
+			defer func() { _ = rc.Close() }()
 			return io.ReadAll(rc)
 		}
 	}
@@ -255,35 +255,36 @@ func replaceBinary(exe string, content []byte) error {
 	}
 	tmpName := tmp.Name()
 	if _, err := tmp.Write(content); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
 		return err
 	}
 	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
+		_ = os.Remove(tmpName)
 		return err
 	}
 	if err := os.Chmod(tmpName, 0o755); err != nil {
-		os.Remove(tmpName)
+		_ = os.Remove(tmpName)
 		return err
 	}
 
 	if runtime.GOOS == "windows" {
 		old := exe + ".old"
-		os.Remove(old)
+		_ = os.Remove(old)
 		if err := os.Rename(exe, old); err != nil {
-			os.Remove(tmpName)
+			_ = os.Remove(tmpName)
 			return err
 		}
 		if err := os.Rename(tmpName, exe); err != nil {
-			os.Rename(old, exe) // best-effort restore
+			_ = os.Rename(old, exe)
+			_ = os.Remove(tmpName)
 			return err
 		}
 		return nil
 	}
 
 	if err := os.Rename(tmpName, exe); err != nil {
-		os.Remove(tmpName)
+		_ = os.Remove(tmpName)
 		return err
 	}
 	return nil

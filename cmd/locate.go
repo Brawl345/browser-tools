@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -459,7 +460,7 @@ type diagResult struct {
 func Locate(ctx context.Context, s *browser.Session, sel, want string) *Match {
 	m, err := TryLocate(ctx, s, sel, want)
 	if err != nil {
-		fmt.Fprint(os.Stderr, err.Error())
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
 	return m
@@ -488,7 +489,7 @@ func TryLocate(ctx context.Context, s *browser.Session, sel, want string) (*Matc
 			lastLook = time.Now()
 		}
 		if tabCtx == nil {
-			return nil, fmt.Errorf("error: no browser tab is open\n")
+			return nil, errors.New("no browser tab is open")
 		}
 
 		var raw []byte
@@ -503,7 +504,7 @@ func TryLocate(ctx context.Context, s *browser.Session, sel, want string) (*Matc
 			last = findResult{}
 			if json.Unmarshal(raw, &last) == nil {
 				if last.Error != "" {
-					return nil, fmt.Errorf("error: %s: %s\n", sel, last.Error)
+					return nil, fmt.Errorf("%s: %s", sel, last.Error)
 				}
 				if last.Reached {
 					return &Match{
@@ -516,7 +517,7 @@ func TryLocate(ctx context.Context, s *browser.Session, sel, want string) (*Matc
 
 		if !time.Now().Before(deadline) {
 			if lastErr != nil {
-				return nil, fmt.Errorf("error: %s\n  while looking for %s\n  check `browser-tools tab` to see which tabs are left\n", explainTabError(lastErr), sel)
+				return nil, fmt.Errorf("%s\n  while looking for %s\n  check `browser-tools tab` to see which tabs are left", explainTabError(lastErr), sel)
 			}
 			scan.restore(tabCtx)
 			return nil, locateError(tabCtx, sel, kind, want, last, s, scan.used)
@@ -601,11 +602,11 @@ func locateError(tabCtx context.Context, sel, kind, want string, last findResult
 
 	switch {
 	case last.N == 0:
-		fmt.Fprintf(&b, "error: nothing matches %s\n", sel)
+		fmt.Fprintf(&b, "nothing matches %s\n", sel)
 	case want == StateVisible:
-		fmt.Fprintf(&b, "error: %s matches %d element(s) but none is visible\n", sel, last.N)
+		fmt.Fprintf(&b, "%s matches %d element(s) but none is visible\n", sel, last.N)
 	default:
-		fmt.Fprintf(&b, "error: %s did not become %s (%d match(es))\n", sel, want, last.N)
+		fmt.Fprintf(&b, "%s did not become %s (%d match(es))\n", sel, want, last.N)
 	}
 
 	fmt.Fprintf(&b, "  tab: %s — %s\n", firstNonEmpty(diag.Title, "(no title)"), firstNonEmpty(diag.URL, "(unknown)"))
@@ -655,7 +656,7 @@ func locateError(tabCtx context.Context, sel, kind, want string, last findResult
 	if len(hits) == 0 && len(tabs) > 1 {
 		fmt.Fprintf(&b, "  %d tabs are open — check `browser-tools tab` if this is the wrong one\n", len(tabs))
 	}
-	return fmt.Errorf("%s", b.String())
+	return errors.New(strings.TrimSuffix(b.String(), "\n"))
 }
 
 // probePatience bounds the look into each tab once the wait is over; the report

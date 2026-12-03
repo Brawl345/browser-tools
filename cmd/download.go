@@ -40,7 +40,7 @@ func Download(ctx context.Context, variant string, port int, args []string) {
 		fmt.Fprintf(os.Stderr, "error creating temp dir: %v\n", err)
 		os.Exit(1)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer func() { _ = os.RemoveAll(tmpDir) }()
 
 	// Configure download behavior on the Browser level.
 	if _, err := chromedp.CallBrowser(tabCtx, cdpbrowser.SetDownloadBehavior, cdpbrowser.SetDownloadBehaviorParams{

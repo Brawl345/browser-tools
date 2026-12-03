@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -87,7 +88,7 @@ func CfT(ctx context.Context, args []string) {
 func installCfT(ctx context.Context, ch string, force bool) error {
 	plat, ok := browser.CfTPlatform()
 	if !ok {
-		return fmt.Errorf("Chrome for Testing is not available for this platform")
+		return errors.New("no Chrome for Testing build exists for this platform")
 	}
 	client := &http.Client{Timeout: 10 * time.Minute}
 	version, url, err := cftLatest(ctx, client, ch, plat)
@@ -143,7 +144,7 @@ func cftLatest(ctx context.Context, client *http.Client, channel, platform strin
 	if err != nil {
 		return "", "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return "", "", fmt.Errorf("version feed returned %s", resp.Status)
 	}
@@ -209,7 +210,7 @@ func extractZip(data []byte, dest string) error {
 			if err != nil {
 				return err
 			}
-			os.Remove(target)
+			_ = os.Remove(target)
 			if err := os.Symlink(string(link), target); err != nil {
 				return err
 			}
@@ -237,7 +238,7 @@ func readZipEntry(f *zip.File) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 	return io.ReadAll(rc)
 }
 
@@ -252,7 +253,7 @@ func downloadWithProgress(ctx context.Context, client *http.Client, url string) 
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("download failed: %s", resp.Status)
 	}
