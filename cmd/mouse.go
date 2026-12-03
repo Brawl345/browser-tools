@@ -153,34 +153,29 @@ func mouseForce(tabCtx context.Context, action, to string) error {
 	return nil
 }
 
-const dragHelpers = `
+const dragHelpers = viewHelpers + `
 	const into = (e, block) => e.scrollIntoView({ block, inline: block, behavior: "instant" });
-	const centre = e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
-	const shown = (e, p) => {
-		if (p.x < 0 || p.y < 0 || p.x >= innerWidth || p.y >= innerHeight) return false;
-		for (let a = e.parentElement || e.getRootNode().host; a; a = a.parentElement || a.getRootNode().host) {
-			const s = getComputedStyle(a);
-			if (!/auto|scroll|hidden|clip/.test(s.overflowX + s.overflowY)) continue;
-			const r = a.getBoundingClientRect();
-			if (p.x < r.left || p.x > r.right || p.y < r.top || p.y > r.bottom) return false;
-		}
-		return true;
+	const both = (src, dst) => {
+		const s = centre(src), d = centre(dst);
+		return shown(src, s) && shown(dst, d) ? { sx: s.x, sy: s.y, dx: d.x, dy: d.y, fits: true } : null;
 	};`
 
 // Scrolling to the target moves the source, so both are measured after all scrolling.
 const dragStartScript = dragHelpers + `
 	const src = window.__btDragSrc;
 	if (!src || !src.isConnected) return null;
+	let fit = both(src, el);
+	if (fit) return fit;
 	into(src, "center");
 	into(el, "nearest");
-	const s = centre(src), d = centre(el);
-	if (shown(src, s) && shown(el, d)) return { sx: s.x, sy: s.y, dx: d.x, dy: d.y, fits: true };
+	fit = both(src, el);
+	if (fit) return fit;
 	into(src, "center");
 	const c = centre(src);
 	return { sx: c.x, sy: c.y, fits: false };`
 
 const dragTargetScript = dragHelpers + `
-	into(el, "nearest");
+	reveal(el);
 	return centre(el);`
 
 type dragStart struct {

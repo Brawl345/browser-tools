@@ -74,11 +74,31 @@ func SelectorKind(sel string) string {
 	}
 }
 
+// Scrolling moves content under the resting mouse pointer, which closes hover
+// menus, so reveal leaves an element alone while its centre is on screen.
+const viewHelpers = `
+	const centre = e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+	const shown = (e, p) => {
+		if (p.x < 0 || p.y < 0 || p.x >= innerWidth || p.y >= innerHeight) return false;
+		for (let a = e.parentElement || e.getRootNode().host; a; a = a.parentElement || a.getRootNode().host) {
+			const s = getComputedStyle(a);
+			if (!/auto|scroll|hidden|clip/.test(s.overflowX + s.overflowY)) continue;
+			const r = a.getBoundingClientRect();
+			if (p.x < r.left || p.x > r.right || p.y < r.top || p.y > r.bottom) return false;
+		}
+		return true;
+	};
+	const reveal = e => {
+		if (shown(e, centre(e))) return;
+		e.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+		if (!shown(e, centre(e))) e.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+	};`
+
 // findScript is the single in-page resolver behind every selector. It handles
 // CSS, XPath and text= selectors, looks inside open shadow roots when the light
 // DOM has no match, and parks the winner on window.__btHit so follow-up scripts
 // can act on it without a second lookup.
-const findScript = `(function(sel, kind, want){
+const findScript = `(function(sel, kind, want){` + viewHelpers + `
 	// Coerced, because properties such as title are an SVGTitleElement on SVG
 	// nodes rather than a string.
 	const norm = s => (s == null ? "" : String(s)).replace(/\s+/g, " ").trim();
@@ -263,7 +283,7 @@ const findScript = `(function(sel, kind, want){
 	// sections only finish rendering once they are near the viewport, and the
 	// box below is measured in viewport coordinates.
 	if (want !== "hidden") {
-		try { el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch (e) {}
+		try { reveal(el); } catch (e) {}
 	}
 	const r = el.getBoundingClientRect();
 	const x = r.left + r.width / 2, y = r.top + r.height / 2;

@@ -110,6 +110,15 @@ func TestDragFartherThanTheViewport(t *testing.T) {
 	equal(t, "pointer events", text(t, "#cell-log"), "down 1 up 9")
 }
 
+func TestReadingAVisibleElementKeepsScrollAndHover(t *testing.T) {
+	open(t, "/form.html")
+	ok(t, "mouse", "hover", "#submit")
+	equal(t, "#low", text(t, "#low"), "low")
+	ok(t, "wait", "#low")
+	equal(t, "scrollY", js(t, "scrollY"), "0")
+	equal(t, "#submit hovered", js(t, "document.getElementById('submit').matches(':hover')"), "true")
+}
+
 func TestScroll(t *testing.T) {
 	open(t, "/form.html")
 	ok(t, "scroll", "#bottom")
