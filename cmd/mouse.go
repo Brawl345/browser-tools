@@ -102,8 +102,11 @@ func mouseNative(ctx context.Context, s *browser.Session, m *Match, action, to s
 	case "hover":
 		return PointerAt(m.Tab, m.X, m.Y, input.MouseButtonNone, 0)
 	case "drag":
+		if err := OnHit(m.Tab, `window.__btDragSrc = el; return true;`, nil); err != nil {
+			return err
+		}
 		dst := Locate(ctx, s, to, StateVisible)
-		return dragXY(m.Tab, m.X, m.Y, dst.X, dst.Y)
+		return drag(dst.Tab)
 	default:
 		return fmt.Errorf("unknown action %q (use: click, dblclick, hover, right-click, drag)", action)
 	}
@@ -150,19 +153,88 @@ func mouseForce(tabCtx context.Context, action, to string) error {
 	return nil
 }
 
-func dragXY(tabCtx context.Context, srcX, srcY, dstX, dstY float64) error {
+const dragHelpers = `
+	const into = (e, block) => e.scrollIntoView({ block, inline: block, behavior: "instant" });
+	const centre = e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+	const shown = (e, p) => {
+		if (p.x < 0 || p.y < 0 || p.x >= innerWidth || p.y >= innerHeight) return false;
+		for (let a = e.parentElement || e.getRootNode().host; a; a = a.parentElement || a.getRootNode().host) {
+			const s = getComputedStyle(a);
+			if (!/auto|scroll|hidden|clip/.test(s.overflowX + s.overflowY)) continue;
+			const r = a.getBoundingClientRect();
+			if (p.x < r.left || p.x > r.right || p.y < r.top || p.y > r.bottom) return false;
+		}
+		return true;
+	};`
+
+// Scrolling to the target moves the source, so both are measured after all scrolling.
+const dragStartScript = dragHelpers + `
+	const src = window.__btDragSrc;
+	if (!src || !src.isConnected) return null;
+	into(src, "center");
+	into(el, "nearest");
+	const s = centre(src), d = centre(el);
+	if (shown(src, s) && shown(el, d)) return { sx: s.x, sy: s.y, dx: d.x, dy: d.y, fits: true };
+	into(src, "center");
+	const c = centre(src);
+	return { sx: c.x, sy: c.y, fits: false };`
+
+const dragTargetScript = dragHelpers + `
+	into(el, "nearest");
+	return centre(el);`
+
+type dragStart struct {
+	SX   float64 `json:"sx"`
+	SY   float64 `json:"sy"`
+	DX   float64 `json:"dx"`
+	DY   float64 `json:"dy"`
+	Fits bool    `json:"fits"`
+}
+
+func drag(tabCtx context.Context) error {
+	var st *dragStart
+	if err := OnHit(tabCtx, dragStartScript, &st); err != nil {
+		return err
+	}
+	if st == nil {
+		return errors.New("the drag source is gone or lies in another tab than the target")
+	}
+
+	press := mouseEvent(input.DispatchMouseEventTypeMousePressed, st.SX, st.SY)
+	if st.Fits {
+		return RunBounded(tabCtx, append(append([]chromedp.Action[chromedp.Void]{press}, dragMoves(st.SX, st.SY, st.DX, st.DY)...),
+			mouseEvent(input.DispatchMouseEventTypeMouseReleased, st.DX, st.DY))...)
+	}
+
+	if err := RunBounded(tabCtx, press); err != nil {
+		return err
+	}
+	var dst struct{ X, Y float64 }
+	if err := OnHit(tabCtx, dragTargetScript, &dst); err != nil {
+		_ = RunBounded(tabCtx, mouseEvent(input.DispatchMouseEventTypeMouseReleased, st.SX, st.SY))
+		return err
+	}
+	return RunBounded(tabCtx, append(dragMoves(st.SX, st.SY, dst.X, dst.Y),
+		mouseEvent(input.DispatchMouseEventTypeMouseReleased, dst.X, dst.Y))...)
+}
+
+func dragMoves(srcX, srcY, dstX, dstY float64) []chromedp.Action[chromedp.Void] {
 	const steps = 10
-	actions := []chromedp.Action[chromedp.Void]{call(input.DispatchMouseEvent, input.DispatchMouseEventParams{
-		Type: input.DispatchMouseEventTypeMousePressed, X: srcX, Y: srcY, Button: input.MouseButtonLeft, ClickCount: 1,
-	})}
+	actions := make([]chromedp.Action[chromedp.Void], 0, steps)
 	for i := 1; i <= steps; i++ {
 		f := float64(i) / steps
-		actions = append(actions, call(input.DispatchMouseEvent, input.DispatchMouseEventParams{
-			Type: input.DispatchMouseEventTypeMouseMoved, X: srcX + (dstX-srcX)*f, Y: srcY + (dstY-srcY)*f, Button: input.MouseButtonLeft, Buttons: 1,
-		}))
+		actions = append(actions, mouseEvent(input.DispatchMouseEventTypeMouseMoved, srcX+(dstX-srcX)*f, srcY+(dstY-srcY)*f))
 	}
-	actions = append(actions, call(input.DispatchMouseEvent, input.DispatchMouseEventParams{
-		Type: input.DispatchMouseEventTypeMouseReleased, X: dstX, Y: dstY, Button: input.MouseButtonLeft, ClickCount: 1,
-	}))
-	return RunBounded(tabCtx, actions...)
+	return actions
+}
+
+func mouseEvent(typ input.DispatchMouseEventType, x, y float64) chromedp.Action[chromedp.Void] {
+	p := input.DispatchMouseEventParams{Type: typ, X: x, Y: y, Button: input.MouseButtonLeft, Buttons: 1}
+	if typ != input.DispatchMouseEventTypeMouseMoved {
+		p.ClickCount = 1
+	}
+	if typ == input.DispatchMouseEventTypeMouseReleased {
+		p.Buttons = 0
+	}
+	return call(input.DispatchMouseEvent, p)
 }

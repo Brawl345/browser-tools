@@ -98,6 +98,18 @@ func TestDrag(t *testing.T) {
 	equal(t, "#out after drag", text(t, "#out"), "dropped")
 }
 
+func TestDragToScrolledTarget(t *testing.T) {
+	open(t, "/form.html")
+	ok(t, "mouse", "drag", "#cell-2", "--to", "#cell-3")
+	equal(t, "pointer events", text(t, "#cell-log"), "down 2 up 3")
+}
+
+func TestDragFartherThanTheViewport(t *testing.T) {
+	open(t, "/form.html")
+	ok(t, "mouse", "drag", "#cell-1", "--to", "#cell-9")
+	equal(t, "pointer events", text(t, "#cell-log"), "down 1 up 9")
+}
+
 func TestScroll(t *testing.T) {
 	open(t, "/form.html")
 	ok(t, "scroll", "#bottom")

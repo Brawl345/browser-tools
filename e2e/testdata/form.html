@@ -20,6 +20,8 @@
 <div id="drop" style="width: 200px; height: 60px; border: 1px solid">drop here</div>
 <p id="out"></p>
 <p id="keys"></p>
+<div id="cells" style="height: 120px; width: 200px; overflow: auto"></div>
+<p id="cell-log"></p>
 <div style="height: 4000px"></div>
 <p id="bottom">bottom</p>
 <script>
@@ -33,4 +35,18 @@
     e.preventDefault();
     out.textContent = "dropped";
   });
+  const cells = document.getElementById("cells");
+  const cellLog = document.getElementById("cell-log");
+  for (let n = 1; n <= 10; n++) {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.id = "cell-" + n;
+    cell.dataset.n = n;
+    cell.style.height = "50px";
+    cell.textContent = "cell " + n;
+    cells.append(cell);
+  }
+  for (const type of ["pointerdown", "pointerup"]) {
+    cells.addEventListener(type, (e) => (cellLog.textContent += type.slice(7) + " " + e.target.closest(".cell")?.dataset.n + " "));
+  }
 </script>

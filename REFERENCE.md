@@ -444,7 +444,7 @@ Actions:
 - `dblclick`: Double-click
 - `hover`: Move mouse over element
 - `right-click`: Right-click (opens context menu)
-- `drag`: Drag to another element (requires `--to`)
+- `drag`: Drag to another element (requires `--to`). If both elements don't fit on screen together, the target is scrolled into view while the button is held
 
 Options:
 - `--to <selector>`: Target selector for drag (required for drag)
