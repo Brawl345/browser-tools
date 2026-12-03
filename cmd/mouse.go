@@ -63,7 +63,11 @@ func Mouse(ctx context.Context, variant string, port int, args []string) {
 	}
 
 	settle()
-	fmt.Printf("%s✓%s %s: %s%s\n", ansiGreen, ansiReset, action, sel, pointerNote(m))
+	closed := ""
+	if tabDetached(m.Tab) {
+		closed = " (the tab closed itself)"
+	}
+	fmt.Printf("%s✓%s %s: %s%s%s\n", ansiGreen, ansiReset, action, sel, pointerNote(m), closed)
 }
 
 // matchNote warns when a selector was ambiguous, so the caller knows the action
