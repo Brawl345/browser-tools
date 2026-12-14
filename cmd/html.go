@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/chromedp/chromedp"
 	flag "github.com/spf13/pflag"
@@ -87,9 +88,64 @@ func filterWithContext(text, pattern string, contextLines int) (string, error) {
 			sb.WriteString("--\n")
 		}
 		for _, line := range lines[r[0] : r[1]+1] {
-			sb.WriteString(line)
+			sb.WriteString(clipLine(line, re))
 			sb.WriteByte('\n')
+		}
+		if sb.Len() > filterOutputCap {
+			cut := strings.LastIndexByte(sb.String()[:filterOutputCap], '\n') + 1
+			return sb.String()[:cut] + fmt.Sprintf("… cut off after %d KB; a narrower --filter or fewer --lines shows the rest\n", filterOutputCap/1000), nil
 		}
 	}
 	return sb.String(), nil
+}
+
+// Minified pages put the whole document on a few lines, so long lines are
+// cut down to the text around each match.
+const (
+	longLine        = 400
+	snippetRadius   = 120
+	snippetsPerLine = 10
+	filterOutputCap = 20000
+)
+
+func clipLine(line string, re *regexp.Regexp) string {
+	if len(line) <= longLine {
+		return line
+	}
+	hits := re.FindAllStringIndex(line, -1)
+	if len(hits) == 0 {
+		return line[:runeStart(line, longLine/2)] + "…"
+	}
+	var windows [][2]int
+	for _, h := range hits {
+		from, to := runeStart(line, h[0]-snippetRadius), runeStart(line, h[1]+snippetRadius)
+		if n := len(windows); n > 0 && from <= windows[n-1][1] {
+			windows[n-1][1] = to
+			continue
+		}
+		windows = append(windows, [2]int{from, to})
+	}
+	var sb strings.Builder
+	for i, w := range windows {
+		if i == snippetsPerLine {
+			fmt.Fprintf(&sb, " (%d more matches on this line)", len(windows)-i)
+			break
+		}
+		if w[0] > 0 {
+			sb.WriteString("…")
+		}
+		sb.WriteString(line[w[0]:w[1]])
+		if w[1] < len(line) && (i == len(windows)-1 || i == snippetsPerLine-1) {
+			sb.WriteString("…")
+		}
+	}
+	return sb.String()
+}
+
+func runeStart(s string, i int) int {
+	i = min(max(i, 0), len(s))
+	for i > 0 && i < len(s) && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return i
 }

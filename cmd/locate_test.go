@@ -14,6 +14,9 @@ func TestSelectorKind(t *testing.T) {
 		"my-player >>> .btn":  "chain",
 		"#c text=Speichern":   "chain",
 		"  text=padded  ":     "text",
+		"xpath=(//a)[last()]": "xpath",
+		"text=Go >> xpath=..": "chain",
+		"../li":               "xpath",
 	}
 	for sel, want := range cases {
 		if got := SelectorKind(sel); got != want {

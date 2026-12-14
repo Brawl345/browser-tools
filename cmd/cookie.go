@@ -286,7 +286,7 @@ func cookieDelete(ctx context.Context, variant string, port int, args []string) 
 	matches := findCookie(tabCtx, u, name, *domain, *path)
 	if len(matches) == 0 {
 		where := firstNonEmpty(*domain, u)
-		fail("no cookie named %s for %s — `browser-tools cookie --all` lists every cookie", name, where)
+		fail("no cookie named %s for %s; `browser-tools cookie --all` lists every cookie", name, where)
 	}
 	var steps []chromedp.Action[chromedp.Void]
 	for _, c := range matches {

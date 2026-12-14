@@ -38,6 +38,9 @@ func Check(ctx context.Context, variant string, port int, args []string) {
 		want = StatePresent
 	}
 	m := Locate(ctx, s, selector, want)
+	if !*force {
+		m = waitUncovered(ctx, s, selector, m)
+	}
 
 	var info struct {
 		Type    string `json:"type"`
@@ -48,7 +51,7 @@ func Check(ctx context.Context, variant string, port int, args []string) {
 	}
 
 	if info.Type == "radio" && *uncheck {
-		fail("a radio button cannot be unchecked — check another one in the group instead")
+		fail("a radio button cannot be unchecked; check another one in its group")
 	}
 
 	state := "checked"

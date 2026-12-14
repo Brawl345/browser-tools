@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/chromedp/cdproto/runtime"
@@ -25,6 +26,29 @@ func TestFormatResult(t *testing.T) {
 		if got := formatResult(c.obj); got != c.want {
 			t.Errorf("%s: formatResult = %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+func TestSyntaxExcerpt(t *testing.T) {
+	got := syntaxExcerpt("a;\nconst c = {x: @};", 1, 14)
+	want := "  line 2: const c = {x: @};\n                        ^\n"
+	if got != want {
+		t.Errorf("excerpt =\n%s\nwant\n%s", got, want)
+	}
+
+	long := "x = " + strings.Repeat("a", 300) + "@" + strings.Repeat("b", 300)
+	got = syntaxExcerpt(long, 0, 304)
+	first := strings.SplitN(got, "\n", 2)[0]
+	if !strings.Contains(first, "…a") || !strings.Contains(first, "@") || !strings.HasSuffix(first, "b…") {
+		t.Errorf("long line excerpt = %q", first)
+	}
+	caret := strings.Index(strings.SplitN(got, "\n", 3)[1], "^")
+	if []rune(first)[caret] != '@' {
+		t.Errorf("caret at %d points at %q", caret, string([]rune(first)[caret]))
+	}
+
+	if syntaxExcerpt("a", 5, 0) != "" {
+		t.Error("a line past the end gave an excerpt")
 	}
 }
 

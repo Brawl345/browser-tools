@@ -15,8 +15,6 @@ import (
 
 	"github.com/chromedp/cdproto"
 	cdpbrowser "github.com/chromedp/cdproto/browser"
-	cdp "github.com/chromedp/cdproto/cdp"
-	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/remote"
@@ -386,14 +384,6 @@ func (s *Session) activate(id TargetID) error {
 func (s *Session) CloseTabByID(id string) error {
 	_, err := chromedp.CallBrowser(s.brCtx, target.CloseTarget, target.CloseTargetParams{TargetID: target.ID(id)})
 	return err
-}
-
-// StartNavigate fires a navigation without waiting for the page to fully load.
-func StartNavigate(url string) chromedp.Action[chromedp.Void] {
-	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
-		_, err := cdp.Call(ctx, t, page.Navigate, page.NavigateParams{URL: url})
-		return err
-	})
 }
 
 // ActivateCurrentTab brings the current tab and its window into focus.

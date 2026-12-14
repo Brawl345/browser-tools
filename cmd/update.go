@@ -84,7 +84,7 @@ func Update(ctx context.Context, args []string) {
 	}
 
 	if Commit == "dev" && !*force {
-		fmt.Fprintf(os.Stderr, "%s!%s local build without embedded commit — cannot compare. Use --force to update anyway.\n", ansiYellow, ansiReset)
+		fmt.Fprintf(os.Stderr, "%s!%s this local build has no commit to compare with; --force updates anyway\n", ansiYellow, ansiReset)
 		return
 	}
 

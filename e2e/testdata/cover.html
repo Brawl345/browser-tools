@@ -1,0 +1,17 @@
+<!doctype html>
+<title>Cover</title>
+<style>
+  body { margin: 0; height: 4000px; }
+  #bar { position: fixed; top: 0; left: 0; right: 0; height: 80px; background: #ddd; z-index: 10; }
+  #below { position: absolute; top: 1500px; left: 20px; }
+  .switch { position: absolute; top: 120px; left: 20px; width: 40px; height: 20px; }
+  .switch input { position: absolute; inset: 0; margin: 0; width: 40px; height: 20px; opacity: 0; }
+  .switch .slider { position: absolute; inset: 0; background: #888; }
+</style>
+<div id="bar">Sticky header</div>
+<label class="switch"><input type="checkbox" id="sw"><span class="slider"></span></label>
+<button id="below">Below the header</button>
+<p id="out" style="position: absolute; top: 160px"></p>
+<script>
+  document.getElementById("below").addEventListener("click", () => (document.getElementById("out").textContent = "clicked below"));
+</script>

@@ -85,8 +85,47 @@ func TestForceActsOnHiddenElement(t *testing.T) {
 
 func TestCoveredElement(t *testing.T) {
 	open(t, "/selectors.html")
-	contains(t, ok(t, "mouse", "click", "#covered"), "div#overlay lies on top and takes the event")
-	equal(t, "#out", text(t, "#out"), "clicked overlay")
+	r := fails(t, "mouse", "click", "#covered")
+	contains(t, r, "div#overlay lies on top of #covered and would get the click", "--force")
+	equal(t, "#out", text(t, "#out"), "")
+}
+
+func TestClickBelowAFixedHeader(t *testing.T) {
+	open(t, "/cover.html")
+	ok(t, "scroll", "--bottom")
+	ok(t, "mouse", "click", "#below")
+	equal(t, "#out", text(t, "#out"), "clicked below")
+}
+
+func TestCheckboxUnderItsOwnLabel(t *testing.T) {
+	open(t, "/cover.html")
+	ok(t, "check", "#sw")
+	equal(t, "#sw checked", strings.TrimSpace(ok(t, "element", "#sw", "--attr", "checked").stdout), "true")
+}
+
+func TestOptionPointsToSelect(t *testing.T) {
+	open(t, "/selectors.html")
+	r := fails(t, "--timeout", "2s", "mouse", "click", "text=Themen")
+	contains(t, r, "pick it with `browser-tools select '#tag' 'Themen'`")
+	lacks(t, r, "--force")
+}
+
+func TestAbsentOnAHiddenElement(t *testing.T) {
+	open(t, "/selectors.html")
+	ok(t, "mouse", "hover", "h1")
+	r := fails(t, "--timeout", "2s", "wait", "#delete", "--absent")
+	contains(t, r, "it is hidden but still in the page; `browser-tools wait '#delete' --hidden` waits for that")
+	lacks(t, r, "shows on hover")
+	ok(t, "wait", "#delete", "--hidden")
+}
+
+func TestPrefixedAndPlaywrightSelectors(t *testing.T) {
+	open(t, "/selectors.html")
+	equal(t, "xpath=//h1", text(t, "xpath=//h1"), "Selectors")
+	ok(t, "evaluate-js", "out.textContent = ''")
+	ok(t, "mouse", "click", "text=Inner label >> xpath=..")
+	equal(t, "#out", text(t, "#out"), "clicked inner")
+	contains(t, fails(t, "element", ".toolbar:has-text(Edit)"), "Playwright syntax", "`.box text=Label`")
 }
 
 func TestProseSelectorSuggestsText(t *testing.T) {
@@ -99,6 +138,7 @@ func TestMissingTextListsPageTexts(t *testing.T) {
 	open(t, "/selectors.html")
 	r := fails(t, "--timeout", "2s", "mouse", "click", "text=Nothing like it")
 	contains(t, r, "nothing matches text=Nothing like it", "texts on the page:", `"Save draft"`)
+	lacks(t, r, "nothing hidden")
 }
 
 func TestCSSReportNamesClosestPrefix(t *testing.T) {

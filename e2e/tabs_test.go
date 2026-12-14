@@ -25,7 +25,7 @@ func TestTabsOpenedByThePageTakeOver(t *testing.T) {
 	} {
 		t.Run(c.via, func(t *testing.T) {
 			open(t, "/tabs.html")
-			ok(t, "mouse", "click", c.button)
+			contains(t, ok(t, "mouse", "click", c.button), "Tab 2 opened (", "the next commands go to it")
 			equal(t, "location.search in the new tab", js(t, "location.search"), "?via="+c.via)
 			if n := tabCount(t); n != 2 {
 				t.Errorf("%d tabs open, want 2", n)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"browser-tools/browser"
 
@@ -46,6 +47,9 @@ func Mouse(ctx context.Context, variant string, port int, args []string) {
 		want = StatePresent
 	}
 	m := Locate(ctx, s, sel, want)
+	if !*force && action != "hover" {
+		m = waitUncovered(ctx, s, sel, m)
+	}
 	settle := SettleAfter(m.Tab)
 
 	var err error
@@ -63,11 +67,40 @@ func Mouse(ctx context.Context, variant string, port int, args []string) {
 	}
 
 	settle()
-	closed := ""
 	if tabDetached(m.Tab) {
-		closed = " (the tab closed itself)"
+		fmt.Printf("%s✓%s %s: %s%s (the tab closed itself)\n", ansiGreen, ansiReset, action, sel, pointerNote(m))
+		return
 	}
-	fmt.Printf("%s✓%s %s: %s%s%s\n", ansiGreen, ansiReset, action, sel, pointerNote(m), closed)
+	fmt.Printf("%s✓%s %s: %s%s\n", ansiGreen, ansiReset, action, sel, pointerNote(m))
+	if note := tabSwitchNote(s, m.Tab); note != "" {
+		fmt.Println(note)
+	}
+}
+
+// coverWait is how long a click waits for something on top of its target to
+// go away, such as an overlay that fades out.
+const coverWait = 2 * time.Second
+
+// waitUncovered fails without clicking while another element lies on top of
+// the target, because that element would get the click instead.
+func waitUncovered(ctx context.Context, s *browser.Session, sel string, m *Match) *Match {
+	deadline := time.Now().Add(coverWait)
+	if d := budgetDeadline(ctx); d.Before(deadline) {
+		deadline = d
+	}
+	for m.Covered != "" && time.Now().Before(deadline) {
+		time.Sleep(pollInterval)
+		next, err := TryLocate(ctx, s, sel, StateVisible)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+		m = next
+	}
+	if m.Covered != "" {
+		fail("%s lies on top of %s and would get the click\n  close or remove it first, or pass --force to click %s through JavaScript", m.Covered, sel, sel)
+	}
+	return m
 }
 
 // matchNote warns when a selector was ambiguous, so the caller knows the action
@@ -79,15 +112,13 @@ func matchNote(m *Match) string {
 	return ""
 }
 
-// pointerNote adds what lies on top of the element, since that is what a click
-// at its centre really reaches.
 func pointerNote(m *Match) string {
 	var parts []string
 	if m.Count > 1 {
 		parts = append(parts, fmt.Sprintf("first of %d matches", m.Count))
 	}
 	if m.Covered != "" {
-		parts = append(parts, fmt.Sprintf("%s lies on top and takes the event", m.Covered))
+		parts = append(parts, fmt.Sprintf("%s lies on top and gets the event", m.Covered))
 	}
 	if len(parts) == 0 {
 		return ""

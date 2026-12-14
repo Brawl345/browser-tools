@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"net"
 	"strings"
 	"testing"
 )
@@ -16,7 +17,8 @@ func TestNavigate(t *testing.T) {
 
 func TestNavigateFollowsRedirect(t *testing.T) {
 	reset(t)
-	ok(t, "navigate", pageURL("/redirect"))
+	contains(t, ok(t, "navigate", pageURL("/redirect")), "which redirected to "+pageURL("/list.html"))
+	lacks(t, ok(t, "navigate", pageURL("/list.html")), "redirected")
 	if got := strings.TrimSpace(ok(t, "evaluate-js", "location.pathname").stdout); got != "/list.html" {
 		t.Errorf("pathname after redirect = %q", got)
 	}
@@ -29,6 +31,26 @@ func TestNavigateWaitsForSlowPage(t *testing.T) {
 	if strings.TrimSpace(r.stdout) != "done" {
 		t.Errorf("#slow = %q", r.stdout)
 	}
+}
+
+func TestNavigateToAHostThatDoesNotAnswer(t *testing.T) {
+	reset(t)
+	r := fails(t, "--timeout", "3s", "navigate", pageURL("/hang"))
+	contains(t, r, "did not answer within", "loading was stopped", "a longer --timeout")
+	lacks(t, r, "stopped answering", watchdogMessage)
+	equal(t, "title after the stopped load", js(t, "document.title"), "")
+	contains(t, ok(t, "navigate", pageURL("/list.html")), "Navigated to")
+}
+
+func TestNavigateReportsNetworkErrors(t *testing.T) {
+	reset(t)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := "http://" + l.Addr().String() + "/"
+	_ = l.Close()
+	contains(t, fails(t, "navigate", closed), "did not load: net::ERR_CONNECTION_REFUSED")
 }
 
 func TestNavigateOpaqueURLs(t *testing.T) {

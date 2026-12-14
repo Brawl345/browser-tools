@@ -46,7 +46,7 @@ func Screenshot(ctx context.Context, variant string, port int, args []string) {
 			fail("%v", err)
 		}
 		if clip.Width < 1 || clip.Height < 1 {
-			fail("%s has a %gx%g box — nothing to capture", *selector, clip.Width, clip.Height)
+			fail("%s has a %gx%g box, so there is nothing to capture", *selector, clip.Width, clip.Height)
 		}
 		action = func(c context.Context, t *chromedp.Target) ([]byte, error) {
 			res, err := cdp.Call(c, t, page.CaptureScreenshot, page.CaptureScreenshotParams{

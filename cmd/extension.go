@@ -33,7 +33,7 @@ func Extension(ctx context.Context, variant string, port int, args []string) {
 	}
 
 	if !browser.IsChromeForTesting(variant) {
-		fail("extensions require Chrome for Testing — pass --browser cft-stable (install it with 'browser-tools update-cft')")
+		fail("extensions need Chrome for Testing: pass --browser cft-stable (`browser-tools update-cft` installs it)")
 	}
 
 	rest := fs.Args()

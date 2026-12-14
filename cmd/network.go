@@ -16,17 +16,6 @@ import (
 	flag "github.com/spf13/pflag"
 )
 
-const (
-	ansiReset  = "\033[0m"
-	ansiBold   = "\033[1m"
-	ansiDim    = "\033[2m"
-	ansiCyan   = "\033[36m"
-	ansiGreen  = "\033[32m"
-	ansiYellow = "\033[33m"
-	ansiRed    = "\033[31m"
-	ansiBlue   = "\033[34m"
-)
-
 type capturedRequest struct {
 	num     int
 	id      network.RequestID

@@ -124,8 +124,13 @@ func attrBody(attr string) string {
 		return `("value" in e ? String(e.value) : (e.getAttribute("value") || ""))`
 	default:
 		// Fall back to the DOM property, so live state such as `checked` or
-		// `disabled` is readable even though it is not an attribute.
-		return fmt.Sprintf(`(e.hasAttribute(%[1]s) ? e.getAttribute(%[1]s) : (%[1]s in e ? String(e[%[1]s]) : ""))`, jsonStr(attr))
+		// `disabled` is readable even though it is not an attribute. A boolean
+		// attribute is present with an empty value, which means true.
+		return fmt.Sprintf(`((a) => {
+			const prop = a in e ? e[a] : undefined;
+			if (e.hasAttribute(a)) return e.getAttribute(a) || (typeof prop === "boolean" ? String(prop) : "");
+			return prop === undefined || prop === null || typeof prop === "object" || typeof prop === "function" ? null : String(prop);
+		})(%s)`, jsonStr(attr))
 	}
 }
 
@@ -133,21 +138,21 @@ func printAttr(m *Match, attr, sel string, limit int) {
 	body := fmt.Sprintf(`const hits = window.__btHits || [];
 		return hits.slice(0, %d).map(e => %s);`, limit, attrBody(attr))
 
-	var values []string
+	var values []*string
 	if err := OnHit(m.Tab, body, &values); err != nil {
 		fail("%v", err)
 	}
 
 	printed := 0
 	for _, v := range values {
-		if v == "" {
+		if v == nil || (*v == "" && len(values) > 1) {
 			continue
 		}
-		fmt.Println(v)
+		fmt.Println(*v)
 		printed++
 	}
 	if printed == 0 {
-		fail("no match for %s carries %q — `browser-tools element %s` shows what is there", sel, attr, sel)
+		fail("%s has no %q attribute or property. `browser-tools element %s` lists what it has", sel, attr, sel)
 	}
 	if m.Count > len(values) {
 		fmt.Fprintf(os.Stderr, "note: printed %d of %d matches, raise --limit for more\n", len(values), m.Count)

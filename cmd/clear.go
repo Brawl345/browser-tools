@@ -71,7 +71,7 @@ func Clear(ctx context.Context, variant string, port int, args []string) {
 			&swCount, chromedp.EvalAwaitPromise,
 		))
 		if swCount > 0 {
-			fmt.Fprintf(os.Stderr, "  %s⚠ %d service worker(s) active — HTTP cache clear is likely ineffective; add --service-workers%s\n", ansiYellow, swCount, ansiReset)
+			fmt.Fprintf(os.Stderr, "  %s⚠ %d service worker(s) active and may answer from their own cache; --service-workers removes them%s\n", ansiYellow, swCount, ansiReset)
 		}
 	}
 
@@ -79,7 +79,7 @@ func Clear(ctx context.Context, variant string, port int, args []string) {
 
 	clearStorage := func(label string, types string) {
 		if origin == "" {
-			fmt.Fprintf(os.Stderr, "  %sskip %s — no valid origin%s\n", ansiDim, label, ansiReset)
+			fmt.Fprintf(os.Stderr, "  %sskipped %s: the page has no origin%s\n", ansiDim, label, ansiReset)
 			return
 		}
 		_, err := chromedp.Call(tabCtx, storage.ClearDataForOrigin, storage.ClearDataForOriginParams{Origin: origin, StorageTypes: types})
@@ -133,7 +133,7 @@ func Clear(ctx context.Context, variant string, port int, args []string) {
 	}
 	if *doSession {
 		if origin == "" {
-			fmt.Fprintf(os.Stderr, "  %sskip sessionStorage — no valid origin%s\n", ansiDim, ansiReset)
+			fmt.Fprintf(os.Stderr, "  %sskipped sessionStorage: the page has no origin%s\n", ansiDim, ansiReset)
 		} else {
 			err := chromedp.Do(tabCtx,
 				call(domstorage.Enable, cdp.Empty{}),

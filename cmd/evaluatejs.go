@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"strings"
 
 	"github.com/chromedp/cdproto/cdp"
@@ -14,30 +13,6 @@ import (
 	"github.com/chromedp/chromedp"
 	flag "github.com/spf13/pflag"
 )
-
-// jsHints point at the command that does the same job without a script. They
-// are printed as a note, the script still runs.
-var jsHints = []struct {
-	pattern *regexp.Regexp
-	use     string
-}{
-	{regexp.MustCompile(`\.click\(\)|new (Mouse|Pointer)Event\(`), `mouse click <selector>`},
-	{regexp.MustCompile(`scrollIntoView|window\.scrollTo|scrollTop\s*=`), `scroll <selector> or scroll --y <n>`},
-	{regexp.MustCompile(`getComputedStyle|getBoundingClientRect`), `element <selector> (its JSON carries box and style)`},
-	{regexp.MustCompile(`\.textContent|\.innerText|\.outerHTML`), `element <selector> --attr text|html`},
-	{regexp.MustCompile(`\.value\s*=[^=]`), `fill <selector> <text>`},
-	{regexp.MustCompile(`\.checked\s*=[^=]`), `check <selector>`},
-	{regexp.MustCompile(`localStorage|sessionStorage`), `dom-storage`},
-	{regexp.MustCompile(`document\.cookie`), `cookie`},
-	{regexp.MustCompile(`location\.reload`), `reload`},
-	{regexp.MustCompile(`location\.(href|assign|replace)\s*=`), `navigate <url>`},
-	{regexp.MustCompile(`setTimeout|new Promise\(.*setTimeout`), `wait <selector>`},
-	{regexp.MustCompile(`\.selectedIndex\s*=|\.selected\s*=`), `select <selector> <value>`},
-	{regexp.MustCompile(`\.focus\(\)`), `key <key> --selector <sel>`},
-}
-
-// maxHints keeps the note short even when a script does several things.
-const maxHints = 2
 
 func EvaluateJS(ctx context.Context, variant string, port int, args []string) {
 	fs := flag.NewFlagSet("evaluate-js", flag.ExitOnError)
@@ -60,12 +35,14 @@ func EvaluateJS(ctx context.Context, variant string, port int, args []string) {
 
 	var out string
 	var exc *runtime.ExceptionDetails
+	lineOffset := int64(0)
 	err = chromedp.Do(tabCtx, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
 		var err error
 		out, exc, err = evaluate(ctx, t, jsCode, true)
 		if err == nil && exc != nil && isIllegalReturn(exc) {
 			// REPL mode does not await the promise an async wrapper returns.
 			out, exc, err = evaluate(ctx, t, "(async () => {\n"+jsCode+"\n})()", false)
+			lineOffset = 1
 		}
 		return err
 	}))
@@ -75,13 +52,40 @@ func EvaluateJS(ctx context.Context, variant string, port int, args []string) {
 	}
 	if exc != nil {
 		fmt.Fprintf(os.Stderr, "evaluate error: %s\n", exceptionText(exc))
+		if strings.HasPrefix(exceptionText(exc), "SyntaxError") {
+			fmt.Fprint(os.Stderr, syntaxExcerpt(jsCode, exc.LineNumber-lineOffset, exc.ColumnNumber))
+		}
 		os.Exit(1)
 	}
 
 	if out != "" {
 		fmt.Println(out)
 	}
-	printHints(jsCode)
+}
+
+// excerptWidth is how much of a long line (inlined JSON, minified code) is
+// shown around the column of a syntax error.
+const excerptWidth = 100
+
+func syntaxExcerpt(js string, line, col int64) string {
+	lines := strings.Split(js, "\n")
+	if line < 0 || int(line) >= len(lines) {
+		return ""
+	}
+	src := []rune(lines[line])
+	c := int(min(max(col, 0), int64(len(src))))
+	from := max(0, c-excerptWidth/2)
+	to := min(len(src), from+excerptWidth)
+	prefix, suffix := "", ""
+	if from > 0 {
+		prefix = "…"
+	}
+	if to < len(src) {
+		suffix = "…"
+	}
+	label := fmt.Sprintf("  line %d: ", line+1)
+	pad := len([]rune(label)) + len([]rune(prefix)) + c - from
+	return fmt.Sprintf("%s%s%s%s\n%s^\n", label, prefix, string(src[from:to]), suffix, strings.Repeat(" ", pad))
 }
 
 func evaluate(ctx context.Context, t cdp.Session, js string, repl bool) (string, *runtime.ExceptionDetails, error) {
@@ -146,26 +150,6 @@ func formatResult(res *runtime.RemoteObject) string {
 	}
 	return res.Description
 }
-
-func printHints(js string) {
-	var uses []string
-	for _, h := range jsHints {
-		if h.pattern.MatchString(js) {
-			uses = append(uses, h.use)
-			if len(uses) == maxHints {
-				break
-			}
-		}
-	}
-	for _, u := range uses {
-		fmt.Fprintf(os.Stderr, "hint: `browser-tools %s` does this without a script\n", u)
-	}
-	if sleepPattern.MatchString(js) {
-		fmt.Fprintln(os.Stderr, "hint: acting commands, `screenshot` and `wait` already wait for animations to end")
-	}
-}
-
-var sleepPattern = regexp.MustCompile(`setTimeout`)
 
 func loadJS(args []string) (string, error) {
 	if len(args) == 0 || args[0] == "-" {

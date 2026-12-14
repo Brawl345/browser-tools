@@ -81,7 +81,20 @@ func TestElementAttr(t *testing.T) {
 func TestElementAttrMissing(t *testing.T) {
 	open(t, "/list.html")
 	r := fails(t, "element", "h1", "--attr", "data-nothing")
-	contains(t, r, `carries "data-nothing"`)
+	contains(t, r, `h1 has no "data-nothing" attribute or property`)
+}
+
+func TestElementAttrBoolean(t *testing.T) {
+	open(t, "/list.html")
+	cases := []struct{ sel, attr, want string }{
+		{"#buy", "disabled", "true"},
+		{"#note", "hidden", "true"},
+		{"h1", "hidden", "false"},
+	}
+	for _, c := range cases {
+		got := strings.TrimSpace(ok(t, "element", c.sel, "--attr", c.attr).stdout)
+		equal(t, c.sel+" --attr "+c.attr, got, c.want)
+	}
 }
 
 func TestElementLimitRejectsNegative(t *testing.T) {
@@ -140,6 +153,8 @@ func TestEvaluateJSErrors(t *testing.T) {
 	contains(t, fails(t, "evaluate-js", "throw new Error('boom')"), "Error: boom")
 	contains(t, fails(t, "evaluate-js", "Promise.reject(new Error('nope'))"), "Error: nope")
 	contains(t, fails(t, "evaluate-js", "syntax error here("), "SyntaxError")
+	contains(t, fails(t, "evaluate-js", "const a = 1;\nconst c = {x: @};\nreturn c"), "line 2: const c = {x: @};")
+	contains(t, fails(t, "evaluate-js", "const a = 1;\nconst c = {x: @};"), "line 2: const c = {x: @};")
 }
 
 func TestEvaluateJSFile(t *testing.T) {
@@ -151,11 +166,6 @@ func TestEvaluateJSFile(t *testing.T) {
 	if got := strings.TrimSpace(ok(t, "evaluate-js", path).stdout); got != "12" {
 		t.Errorf("script file = %q", got)
 	}
-}
-
-func TestEvaluateJSHints(t *testing.T) {
-	open(t, "/list.html")
-	contains(t, ok(t, "evaluate-js", "document.querySelector('h1').textContent"), "hint: `browser-tools element")
 }
 
 func TestConsole(t *testing.T) {

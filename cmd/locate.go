@@ -61,13 +61,13 @@ func SelectorKind(sel string) string {
 	switch {
 	case chainPattern.MatchString(s):
 		return "chain"
-	case !strings.HasPrefix(s, "text=") && !strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "./") &&
-		!strings.HasPrefix(s, "(") && cssTextPattern.MatchString(s):
+	case !strings.HasPrefix(s, "text=") && !strings.HasPrefix(s, "xpath=") && !strings.HasPrefix(s, "/") &&
+		!strings.HasPrefix(s, "./") && !strings.HasPrefix(s, "(") && cssTextPattern.MatchString(s):
 		return "chain"
 	case strings.HasPrefix(s, "text="):
 		return "text"
-	case strings.HasPrefix(s, "/"), strings.HasPrefix(s, "./"),
-		strings.HasPrefix(s, "(/"), strings.HasPrefix(s, "(./"):
+	case strings.HasPrefix(s, "xpath="), strings.HasPrefix(s, "/"), strings.HasPrefix(s, "./"),
+		strings.HasPrefix(s, "../"), strings.HasPrefix(s, "(/"), strings.HasPrefix(s, "(./"):
 		return "xpath"
 	default:
 		return "css"
@@ -136,7 +136,7 @@ const findScript = `(function(sel, kind, want){` + viewHelpers + `
 			if (n && n.nodeType === 1) hits.push(n); else other++;
 		}
 		if (!hits.length && other) {
-			return { error: "XPath matched " + other + " node(s) that are not elements — drop a trailing /text() or /@attr" };
+			return { error: "XPath matched " + other + " node(s) that are not elements; drop a trailing /text() or /@attr" };
 		}
 		return { hits };
 	}
@@ -230,8 +230,10 @@ const findScript = `(function(sel, kind, want){` + viewHelpers + `
 	}
 
 	function kindOf(p) {
-		return p.startsWith("text=") ? "text" : /^\(?\.?\//.test(p) ? "xpath" : "css";
+		return p.startsWith("text=") ? "text" : /^xpath=|^\(?\.?\.?\//.test(p) ? "xpath" : "css";
 	}
+
+	const PLAYWRIGHT = /:(has-text|text|text-is|visible)\(|:visible\b/;
 
 	// "a >> b" and "a >>> b" look for b inside each match of a, shadow root
 	// included; "css text=Label" is short for "css >> text=Label".
@@ -251,7 +253,10 @@ const findScript = `(function(sel, kind, want){` + viewHelpers + `
 			const k = kindOf(p);
 			const found = new Set();
 			for (const sc of scopes) {
-				const r = k === "xpath" ? byXPath(p, sc) : k === "text" ? byText(p.slice(5), sc) : byCSS(p, sc);
+				const r = k === "xpath" ? byXPath(p.replace(/^xpath=/, ""), sc) : k === "text" ? byText(p.slice(5), sc) : byCSS(p.replace(/^css=/, ""), sc);
+				if (r.error && k === "css" && PLAYWRIGHT.test(p)) {
+					return { error: "this is Playwright syntax, which browser-tools does not know. To find text inside an element, write \x60.box text=Label\x60" };
+				}
 				if (r.error) return r;
 				for (const h of r.hits) found.add(h);
 			}
@@ -285,23 +290,55 @@ const findScript = `(function(sel, kind, want){` + viewHelpers + `
 	if (want !== "hidden") {
 		try { reveal(el); } catch (e) {}
 	}
-	const r = el.getBoundingClientRect();
-	const x = r.left + r.width / 2, y = r.top + r.height / 2;
 
-	// Something drawn on top swallows a click aimed at this point, so the
-	// caller can say whose element actually receives it.
-	let covered = "";
-	if (vis && x > 0 && y > 0 && x < innerWidth && y < innerHeight) {
+	// Something drawn on top swallows a click aimed at a point. A label that
+	// belongs to the element forwards the click, so it does not count.
+	const coverAt = p => {
 		// Asked at document level, a point inside a shadow root lands on its host.
-		const top = el.getRootNode().elementFromPoint(x, y);
-		if (top && top !== el && !el.contains(top) && !top.contains(el)) {
-			covered = top.tagName.toLowerCase() +
-				(top.id ? "#" + top.id : "") +
-				(typeof top.className === "string" && top.className.trim() ? "." + top.className.trim().split(/\s+/).join(".") : "");
+		const top = el.getRootNode().elementFromPoint(p.x, p.y);
+		if (!top || top === el || el.contains(top) || top.contains(el)) return null;
+		const label = top.closest("label");
+		if (label && label.control === el) return null;
+		return top;
+	};
+	const FRACTIONS = [[.5, .5], [.25, .5], [.75, .5], [.5, .25], [.5, .75], [.15, .15], [.85, .15], [.15, .85], [.85, .85]];
+	const target = () => {
+		const r = el.getBoundingClientRect();
+		let first = null;
+		for (const [fx, fy] of FRACTIONS) {
+			const p = { x: r.left + r.width * fx, y: r.top + r.height * fy };
+			if (p.x <= 0 || p.y <= 0 || p.x >= innerWidth || p.y >= innerHeight) continue;
+			const cover = coverAt(p);
+			if (!cover) return { p, cover: null };
+			first = first || { p, cover };
 		}
+		return first || { p: { x: r.left + r.width / 2, y: r.top + r.height / 2 }, cover: null };
+	};
+	const pinned = e => {
+		for (let a = e; a && a.nodeType === 1; a = a.parentElement) {
+			const pos = getComputedStyle(a).position;
+			if (pos === "fixed" || pos === "sticky") return true;
+		}
+		return false;
+	};
+
+	let hit = vis ? target() : { p: centre(el), cover: null };
+	// A sticky header or a bar fixed to the viewport edge hides elements that
+	// were scrolled just under it.
+	if (hit.cover && want !== "hidden" && pinned(hit.cover)) {
+		try { el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch (e) {}
+		hit = target();
 	}
 
-	return { n: hits.length, reached, visible: vis, path: cssPath(el), x, y, covered };
+	let covered = "";
+	if (hit.cover) {
+		const top = hit.cover;
+		covered = top.tagName.toLowerCase() +
+			(top.id ? "#" + top.id : "") +
+			(typeof top.className === "string" && top.className.trim() ? "." + top.className.trim().split(/\s+/).join(".") : "");
+	}
+
+	return { n: hits.length, reached, visible: vis, path: cssPath(el), x: hit.p.x, y: hit.p.y, covered };
 })`
 
 // diagnoseScript explains why a selector did not resolve: how far a CSS
@@ -400,7 +437,9 @@ const diagnoseScript = `(function(sel, kind){
 					(typeof top.className === "string" && top.className.trim() ? "." + top.className.trim().split(/\s+/).join(".") : "");
 			}
 		}
-		return { ...where, found: true, reasons, cover, tag: el.tagName.toLowerCase(), hiddenBy, hover, container };
+		const list = el.tagName === "OPTION" && el.closest("select");
+		return { ...where, found: true, reasons, cover, tag: el.tagName.toLowerCase(), hiddenBy, hover, container,
+			select: list ? uniqueSelector(list) : "", option: list ? norm(el.textContent) : "" };
 	}
 
 	if (kind === "chain" && window.__btResolve) {
@@ -433,6 +472,7 @@ const diagnoseScript = `(function(sel, kind){
 		const seen = new Set();
 		const out = [];
 		for (const e of document.querySelectorAll("button, a, input, [role=button], summary, label, h1, h2, h3")) {
+			if (!shown(e)) continue;
 			const t = norm(e.tagName === "INPUT" ? (e.value || e.placeholder) : e.textContent);
 			if (!t || t.length > 60 || seen.has(t)) continue;
 			seen.add(t);
@@ -470,6 +510,8 @@ type diagResult struct {
 	Closest      string   `json:"closest"`
 	ClosestCount int      `json:"closestCount"`
 	Texts        []string `json:"texts"`
+	Select       string   `json:"select"`
+	Option       string   `json:"option"`
 }
 
 // Locate polls until the selector reaches the wanted state and returns the
@@ -540,7 +582,7 @@ func TryLocate(ctx context.Context, s *browser.Session, sel, want string) (*Matc
 				return nil, fmt.Errorf("%s\n  while looking for %s\n  check `browser-tools tab` to see which tabs are left", explainTabError(lastErr), sel)
 			}
 			scan.restore(tabCtx)
-			return nil, locateError(tabCtx, sel, kind, want, last, s, scan.used)
+			return nil, locateError(tabCtx, sel, kind, want, last, s, &scan)
 		}
 		if err == nil && last.N == 0 && want != StateAbsent && time.Since(start) > scanAfter {
 			scan.step(tabCtx)
@@ -560,10 +602,12 @@ const scanSteps = 6
 // plenty of sites only build a section once it comes near the viewport. The
 // original position is put back when the search fails.
 type scanner struct {
-	at       int
-	used     bool
-	origin   float64
-	restored bool
+	at          int
+	used        bool
+	origin      float64
+	restored    bool
+	startHeight float64
+	endHeight   float64
 }
 
 func (s *scanner) step(tabCtx context.Context) {
@@ -572,12 +616,19 @@ func (s *scanner) step(tabCtx context.Context) {
 	}
 	if !s.used {
 		_ = RunBounded(tabCtx, evalInto(`window.scrollY`, &s.origin))
+		_ = RunBounded(tabCtx, evalInto(`document.documentElement.scrollHeight`, &s.startHeight))
 		s.used = true
 	}
 	frac := float64(s.at) / scanSteps
 	s.at++
 	_ = RunBounded(tabCtx, evalInto(fmt.Sprintf(
-		`window.scrollTo({top: (document.documentElement.scrollHeight - innerHeight) * %g, behavior: "instant"})`, frac), nil))
+		`window.scrollTo({top: (document.documentElement.scrollHeight - innerHeight) * %g, behavior: "instant"}), document.documentElement.scrollHeight`, frac), &s.endHeight))
+}
+
+// grew tells a page that loads more content at its end, where scrolling
+// through never reaches the bottom.
+func (s *scanner) grew() bool {
+	return s.startHeight > 0 && s.endHeight > s.startHeight*1.5
 }
 
 func (s *scanner) restore(tabCtx context.Context) {
@@ -600,7 +651,7 @@ func budgetDeadline(ctx context.Context) time.Time {
 }
 
 // locateError renders the failure report.
-func locateError(tabCtx context.Context, sel, kind, want string, last findResult, s *browser.Session, scanned bool) error {
+func locateError(tabCtx context.Context, sel, kind, want string, last findResult, s *browser.Session, scan *scanner) error {
 	var b strings.Builder
 
 	tabs, _ := s.Tabs()
@@ -629,7 +680,7 @@ func locateError(tabCtx context.Context, sel, kind, want string, last findResult
 		fmt.Fprintf(&b, "%s did not become %s (%d match(es))\n", sel, want, last.N)
 	}
 
-	fmt.Fprintf(&b, "  tab: %s — %s\n", firstNonEmpty(diag.Title, "(no title)"), firstNonEmpty(diag.URL, "(unknown)"))
+	fmt.Fprintf(&b, "  tab: %s (%s)\n", firstNonEmpty(diag.Title, "no title"), firstNonEmpty(diag.URL, "unknown URL"))
 
 	if diag.Found {
 		if len(diag.Reasons) > 0 {
@@ -639,14 +690,20 @@ func locateError(tabCtx context.Context, sel, kind, want string, last findResult
 			fmt.Fprintf(&b, "  hidden by its ancestor %s\n", diag.HiddenBy)
 		}
 		switch {
-		case diag.Hover != "":
+		case want == StateAbsent:
+			if len(diag.Reasons) > 0 {
+				fmt.Fprintf(&b, "  it is hidden but still in the page; `browser-tools wait '%s' --hidden` waits for that\n", sel)
+			}
+		case diag.Select != "" && want == StateVisible:
+			fmt.Fprintf(&b, "  it is an option of a list; pick it with `browser-tools select '%s' '%s'`\n", diag.Select, diag.Option)
+		case diag.Hover != "" && want == StateVisible:
 			fmt.Fprintf(&b, "  it shows on hover: run `browser-tools mouse hover '%s'` first\n", diag.Hover)
 		case diag.Container != "" && want == StateVisible:
 			fmt.Fprintf(&b, "  if it only shows on hover or after opening a menu, act on '%s' first\n", diag.Container)
 		}
 		if diag.Cover != "" {
-			fmt.Fprintf(&b, "  covered by %s — click that instead%s\n", diag.Cover, forceNote(", or pass --force"))
-		} else if len(diag.Reasons) > 0 && want == StateVisible {
+			fmt.Fprintf(&b, "  %s lies on top of it; close or click that first%s\n", diag.Cover, forceNote(", or pass --force"))
+		} else if len(diag.Reasons) > 0 && want == StateVisible && diag.Select == "" {
 			fmt.Fprint(&b, forceNote("  --force acts on it through JavaScript while it stays hidden\n"))
 		}
 	}
@@ -662,8 +719,11 @@ func locateError(tabCtx context.Context, sel, kind, want string, last findResult
 		}
 	}
 
-	if scanned {
-		fmt.Fprintf(&b, "  the whole page was scrolled through, so lazily rendered parts were given a chance\n")
+	switch {
+	case scan.grew():
+		fmt.Fprintf(&b, "  the page grew from %.0f to %.0f px while it was scrolled through, so it keeps loading more at the end;\n  `browser-tools scroll --bottom` loads the next batch, and `browser-tools network` shows the requests that carry the data\n", scan.startHeight, scan.endHeight)
+	case scan.used:
+		fmt.Fprintf(&b, "  the whole page was scrolled through, so lazily rendered parts had a chance to appear\n")
 	}
 	var hits []tabHit
 	if elsewhere != nil {
@@ -674,7 +734,7 @@ func locateError(tabCtx context.Context, sel, kind, want string, last findResult
 			h.sel, h.idx, firstNonEmpty(truncate(h.title, 40), "no title"), h.idx)
 	}
 	if len(hits) == 0 && len(tabs) > 1 {
-		fmt.Fprintf(&b, "  %d tabs are open — check `browser-tools tab` if this is the wrong one\n", len(tabs))
+		fmt.Fprintf(&b, "  %d tabs are open; `browser-tools tab` lists them in case this is the wrong one\n", len(tabs))
 	}
 	return errors.New(strings.TrimSuffix(b.String(), "\n"))
 }

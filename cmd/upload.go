@@ -46,7 +46,7 @@ func Upload(ctx context.Context, variant string, port int, args []string) {
 	s := MustSession(ctx, variant, port)
 	m := Locate(ctx, s, sel, StatePresent)
 	if m.Path == "" {
-		fail("%s sits inside a shadow root — file inputs must be in the main document", sel)
+		fail("%s sits inside a shadow root, and files can only be set on inputs in the main document", sel)
 	}
 
 	if err := RunBounded(m.Tab, chromedp.SetUploadFiles(chromedp.CSS(m.Path), files)); err != nil {

@@ -97,7 +97,7 @@ func SelectDropdown(ctx context.Context, variant string, port int, args []string
 	}
 	if !result.OK {
 		if len(result.Options) > 0 {
-			fail("%s — available: %v", result.Error, result.Options)
+			fail("%s; the options are %v", result.Error, result.Options)
 		}
 		fail("%s", result.Error)
 	}

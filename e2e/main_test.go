@@ -117,6 +117,12 @@ func pageHandler() http.Handler {
 		w.Header().Set("Content-Type", "text/plain")
 		_, _ = fmt.Fprint(w, "report body")
 	})
+	mux.HandleFunc("/hang", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(30 * time.Second):
+		}
+	})
 	mux.HandleFunc("/redirect", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/list.html", http.StatusFound)
 	})

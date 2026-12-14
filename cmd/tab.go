@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 
 	"browser-tools/browser"
 
@@ -80,6 +81,24 @@ func mustTabAt(tabs []browser.TabInfo, idx int) browser.TabInfo {
 		fail("there is no tab %d (%d tab(s) open)", idx, len(tabs))
 	}
 	return tabs[i]
+}
+
+// tabSwitchNote names the tab that took over from tabCtx in the meantime, such
+// as a popup or a link with target=_blank.
+func tabSwitchNote(s *browser.Session, tabCtx context.Context) string {
+	c := chromedp.FromContext(tabCtx)
+	if c == nil || c.Target == nil {
+		return ""
+	}
+	cur, err := s.ActiveTarget()
+	if err != nil || cur == nil || cur.TargetID == c.Target.TargetID {
+		return ""
+	}
+	idx := 0
+	if tabs, err := s.Tabs(); err == nil {
+		idx = slices.IndexFunc(tabs, func(t browser.TabInfo) bool { return t.ID == string(cur.TargetID) }) + 1
+	}
+	return fmt.Sprintf("Tab %d opened (%s); the next commands go to it", idx, firstNonEmpty(truncate(cur.Title, 50), cur.URL))
 }
 
 func truncate(s string, n int) string {

@@ -64,7 +64,7 @@ Wherever a command takes a selector, as an argument or via `--selector`/`--to`, 
 | Form | Example | Matched against |
 |---|---|---|
 | CSS | `button#submit` | the document and every open shadow root |
-| XPath (`/`, `./`, `(/`, `(./`) | `//tr[3]//a` | the main document |
+| XPath (`/`, `./`, `../`, `(/`, `(./`, `xpath=`) | `//tr[3]//a` | the main document |
 | Text (`text=`) | `text=Sign in` | visible text, `value`, `aria-label`, `title`, `placeholder`, `alt` |
 
 ```bash
@@ -82,7 +82,10 @@ Wherever a command takes a selector, as an argument or via `--selector`/`--to`, 
 ./scripts/browser-tools mouse click ".toolbar >> text=Save"
 ./scripts/browser-tools mouse click "#comment-12 text=Edit"
 ./scripts/browser-tools element "my-player >>> .controls button" --attr aria-label
+./scripts/browser-tools mouse click "text=¥1,800 >> xpath=.."
 ```
+
+Playwright pseudo-classes such as `:has-text()` are not supported; the error says how to write the same with `text=`.
 
 A CSS selector is tried on the document first and only falls back to shadow roots when nothing matches there, so pages without web components pay nothing for it.
 
@@ -96,13 +99,13 @@ Every selector is polled until it reaches the wanted state or `--timeout` runs o
 
 Commands act on the current tab: the tab that `navigate --new-tab` or `tab --activate` picked last, or that the browser started with. A tab opened since takes over when it is in front of the user: a popup window, an extension dialog in its own window, or a tab a page opened through a link or `window.open`. Tabs opened in the background, like those an extension creates while saving images, leave the current tab alone. When the current tab closes, the one that was current before comes back and is brought to the front, so finishing a dialog lands on the page that opened it.
 
-Once the element exists and its centre lies off screen, it is scrolled into view, which lets players and lazily rendered sections finish building. An element that is already on screen stays where it is, so an open hover menu stays open. If nothing matches at all, the page is walked from top to bottom to wake up content that only renders near the viewport, and scrolled back when the search fails anyway.
+Once the element exists and its centre lies off screen, it is scrolled into view, which lets players and lazily rendered sections finish building. An element that is already on screen stays where it is, so an open hover menu stays open. If nothing matches at all, the page is walked from top to bottom to wake up content that only renders near the viewport, and scrolled back when the search fails anyway. When the page grew a lot during that walk, the report says it loads more at the end, since such a list has no bottom to reach.
 
 A failed selector reports what was wrong instead of a bare timeout:
 
 ```
 error: nothing matches text=Install
-  tab: my-script.user.js — https://github.com/…
+  tab: my-script.user.js (https://github.com/…)
   texts on the page: "Raw", "Download raw file", "Copy raw file"
   "text=Install" matches in tab 2 (Tampermonkey): run `browser-tools tab --activate 2`
 ```
@@ -111,14 +114,14 @@ When nothing matches, the other open tabs are searched too. A CSS selector that 
 
 ```
 error: .delete matches 1 element(s) but none is visible
-  tab: Example — https://example.com/
+  tab: Example (https://example.com/)
   the <button> is there but box is 0x0
   hidden by its ancestor div.actions (display:none)
   it shows on hover: run `browser-tools mouse hover '#card-3'` first
   --force acts on it through JavaScript while it stays hidden
 ```
 
-The hover target comes from the page's `:hover` style rules. When none reveals the element, the report names the nearest visible container to hover or open instead. An element drawn over the target is named as `covered by …`.
+The hover target comes from the page's `:hover` style rules. When none reveals the element, the report names the nearest visible container to hover or open instead. An element drawn over the target is named too. For an `<option>` the report names the `select` command, and `wait --absent` on an element that is only hidden points to `--hidden`.
 
 For a CSS selector that matches nothing, the report names the longest prefix that still matches something, so it is clear which part of the chain is wrong.
 
@@ -149,7 +152,9 @@ Navigate to a URL in the active tab or open in a new tab. A URL without a scheme
 ./scripts/browser-tools navigate example.com --new-tab
 ```
 
-The command returns once the page has loaded. When the load event has not arrived by `--timeout` it still succeeds and says `(still loading)`, so a slow page never costs the whole command.
+The command returns once the page has loaded. When the load event has not arrived by `--timeout` it still succeeds and says `(still loading …)`, so a slow page never costs the whole command. A redirect is reported with the address the tab ended up at, and a tab that opened meanwhile (an extension taking over a `.user.js`, say) is named, since the next commands go to it.
+
+It fails when the server sends no response within `--timeout`, and when Chrome reports a network error such as `net::ERR_CONNECTION_REFUSED`.
 
 Options:
 - `--new-tab`: Open the URL in a new tab instead of reusing the current one
@@ -168,7 +173,7 @@ Options:
 
 ### evaluate-js
 
-NOTE: Always prefer the specialised commands. When a script does something a command covers, the run prints a `hint:` line naming that command.
+NOTE: Always prefer the specialised commands.
 
 Execute JavaScript on the current page. Accepts inline code, a path to a `.js` file, or `-` to read from STDIN.
 
@@ -189,6 +194,8 @@ EOF
 ./scripts/browser-tools evaluate-js path/to/script.js
 ```
 
+A syntax error prints the line it is on, with a caret under the column. Quote the heredoc delimiter (`<<'EOF'`) so the shell leaves `$` and backticks in the script alone.
+
 ### html
 
 Get the full HTML content of the current page, optionally filtered with a regex:
@@ -199,7 +206,7 @@ Get the full HTML content of the current page, optionally filtered with a regex:
 ./scripts/browser-tools html --filter "data-id=\"\d+\"" --lines 10
 ```
 
-With `--filter`, matching lines are shown with surrounding context (default: 5 lines before/after).
+With `--filter`, matching lines are shown with surrounding context (default: 5 lines before/after). Lines of minified HTML are cut down to the text around each match, and the output stops at 20 KB.
 
 Options:
 - `--filter <regex>`: Filter output by regex pattern
@@ -396,7 +403,7 @@ On several matches it prints up to 10 (or `--limit`) short entries with `tag`, `
 `style` holds `display`, `cursor`, `color`, `backgroundColor` and `fontSize`, plus `position`, `zIndex`, `opacity`, `visibility`, `pointerEvents` and `overflow` whenever those differ from their initial value.
 
 Options:
-- `--attr <name>`: Print one value per line as plain text, for up to 100 matches. Besides attribute names it understands `text`, `html` and `value`; for anything else the DOM property is used when the attribute is absent, so `--attr checked` and `--attr disabled` work too.
+- `--attr <name>`: Print one value per line as plain text, for up to 100 matches. Besides attribute names it understands `text`, `html` and `value`; for anything else the DOM property is used when the attribute is absent, so `--attr checked` and `--attr disabled` work too. A boolean attribute prints `true` or `false`.
 - `--limit <n>`: Print at most n matches, the first ones in document order
 
 The command waits for the element to appear (up to `--timeout`) and reports what is on the page if it never does.
@@ -433,11 +440,13 @@ Simulate mouse actions on elements:
 ./scripts/browser-tools mouse click "#hidden-button" --force
 ```
 
-Without `--force` the events are real pointer events at the element's centre, which is what a page's own handlers see. When something else is drawn over that point, the confirmation says so, because that element is the one that got the click:
+Without `--force` the events are real pointer events at the element's centre, which is what a page's own handlers see. When something else is drawn over the centre, another free point of the element is used, and an element hidden under a sticky header is scrolled to the middle of the screen. A label that belongs to the element does not count as covering it. If the element stays covered for 2s, the command fails without clicking, since the element on top would get the click:
 
 ```
-✓ click: .poster (div.overlay lies on top and takes the event)
+error: div.cookie-banner lies on top of .poster and would get the click
 ```
+
+A click that opens a new tab says so, and the next commands act on that tab.
 
 Actions:
 - `click`: Left-click
